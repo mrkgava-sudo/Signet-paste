@@ -1,4 +1,4 @@
-name: Build Signet iOS
+name: Build Signet Paste Installer
 
 on:
   workflow_dispatch:
@@ -7,12 +7,12 @@ on:
 
 # Keep builds in order; a newer commit must not cancel the build currently producing an IPA.
 concurrency:
-  group: signet-ios-build-${{ github.ref }}
+  group: signet-paste-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
   build:
-    name: Compile and package unsigned IPA
+    name: Compile and package unsigned installer IPA
     runs-on: macos-26
     timeout-minutes: 45
     steps:
