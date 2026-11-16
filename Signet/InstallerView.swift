@@ -51,7 +51,7 @@ struct InstallerView: View {
                     .font(.system(size: 32, weight: .bold, design: .rounded)).foregroundStyle(.white)
             }
             Spacer()
-            Image(systemName: "bolt.horizontal.circle.fill").font(.system(size: 36)).symbolRenderingMode(.palette).foregroundStyle(PasteTheme.pink, PasteTheme.purple)
+            InstallerAvatar()
         }
         .padding(.horizontal, 22).padding(.top, 18).padding(.bottom, 20)
     }
@@ -165,5 +165,27 @@ struct InstallerView: View {
                 Text(title).font(.system(size: 10, weight: .semibold))
             }.foregroundStyle(selectedTab == index ? PasteTheme.pink : PasteTheme.muted).frame(maxWidth: .infinity).padding(.vertical, 8).background { if selectedTab == index { Capsule().fill(.white.opacity(0.08)) } }
         }.buttonStyle(.plain)
+    }
+}
+
+
+private struct InstallerAvatar: View {
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(LinearGradient(colors: [PasteTheme.purple, PasteTheme.panel, .black], startPoint: .topLeading, endPoint: .bottomTrailing))
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .stroke(.white.opacity(0.18), lineWidth: 1)
+            Image(systemName: "arrow.down.to.line.compact")
+                .font(.system(size: 23, weight: .black))
+                .foregroundStyle(.white)
+                .shadow(color: PasteTheme.pink.opacity(0.65), radius: 9)
+            Image(systemName: "sparkle")
+                .font(.system(size: 10, weight: .black))
+                .foregroundStyle(PasteTheme.pink)
+                .offset(x: 14, y: -14)
+        }
+        .frame(width: 48, height: 48)
+        .accessibilityLabel("Signet Paste Installer")
     }
 }
