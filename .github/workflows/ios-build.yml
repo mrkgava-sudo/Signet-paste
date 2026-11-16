@@ -1,0 +1,30 @@
+name: Build Signet iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build unsigned app
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          swift --version
+          xcodebuild \
+            -project Signet.xcodeproj \
+            -scheme Signet \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath .signet-derived \
+            CODE_SIGNING_ALLOWED=NO
+          mkdir -p package/Payload
+          cp -R .signet-derived/Build/Products/Release-iphoneos/Signet.app package/Payload/
+          cd package
+          zip -r ../Signet-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Signet-unsigned-ipa
+          path: Signet-unsigned.ipa
