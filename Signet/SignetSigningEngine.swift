@@ -1,0 +1,638 @@
+import Foundation
+import Security
+import UIKit
+import SwiftUI
+import UniformTypeIdentifiers
+import Darwin
+import RorkSign
+
+
+enum SignetSigningEngine {
+    static func validatePKCS12(_ data: Data, password: String) throws -> SigningIdentity {
+        try SigningIdentity(pkcs12Data: data, password: password)
+    }
+
+    static func validateSigningAssets(p12Data: Data, password: String, profileData: Data) throws -> String {
+        let profile = try RorkSigner.decodeProvisioningProfile(profileData)
+        guard !profile.isExpired() else {
+            throw RorkSignError.invalidProvisioningProfile("Срок действия provisioning profile истёк.")
+        }
+        let identity = try SigningIdentity(
+            provisioningProfile: profile,
+            credentialData: p12Data,
+            password: password
+        )
+        guard identity.certificateExpirationDate > Date() else {
+            throw RorkSignError.invalidSigningIdentity("Срок действия сертификата истёк.")
+        }
+        return identity.subjectCommonName
+    }
+
+    static func sign(
+        ipaURL: URL,
+        p12Data: Data,
+        password: String,
+        profileData: Data,
+        bundleIdentifier: String,
+        outputURL: URL
+    ) throws {
+        let profile = try RorkSigner.decodeProvisioningProfile(profileData)
+        guard !profile.isExpired() else {
+            throw RorkSignError.invalidProvisioningProfile("Срок действия provisioning profile истёк.")
+        }
+        let identity = try SigningIdentity(
+            provisioningProfile: profile,
+            credentialData: p12Data,
+            password: password
+        )
+        guard identity.certificateExpirationDate > Date() else {
+            throw RorkSignError.invalidSigningIdentity("Срок действия сертификата истёк.")
+        }
+        guard profile.supportsBundleIdentifier(bundleIdentifier) else {
+            throw RorkSignError.invalidProvisioningProfile(
+                "Профиль не разрешает Bundle ID \(bundleIdentifier). В профиле: \(profile.authorizedBundleIdentifier ?? "не указан")."
+            )
+        }
+        if FileManager.default.fileExists(atPath: outputURL.path) {
+            try FileManager.default.removeItem(at: outputURL)
+        }
+        _ = try RorkSigner.signIPA(
+            at: ipaURL,
+            outputURL: outputURL,
+            identity: identity,
+            options: AppSigningOptions(
+                bundleIdentifier: bundleIdentifier,
+                rootProvisioningProfile: profileData,
+                codeDirectoryHashingMode: .compatible
+            )
+        )
+        let outputValues = try outputURL.resourceValues(forKeys: [.fileSizeKey])
+        guard FileManager.default.fileExists(atPath: outputURL.path),
+              let outputSize = outputValues.fileSize, outputSize > 0 else {
+            throw RorkSignError.invalidArchive("Подписывающий движок не создал корректный выходной IPA.")
+        }
+    }
+}
+
+
+struct SignerScreen: View {
+    @State private var showIPA = false
+    @State private var showP12 = false
+    @State private var showProfile = false
+    @State private var ipaURL: URL?
+    @State private var p12URL: URL?
+    @State private var profileURL: URL?
+    @State private var password = ""
+    @State private var showPassword = false
+    @State private var bundleID = ""
+    @State private var busy = false
+    @State private var status = "Добавь IPA, сертификат и профиль, чтобы начать."
+    @State private var error = false
+    @State private var outputURL: URL?
+    @State private var installing = false
+    @State private var localInstallServer: SignetLocalInstallServer?
+    @State private var installBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    private var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 11) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Подпись приложения").font(.system(size: 10, weight: .semibold)).tracking(2).foregroundStyle(SignetStyle.pink)
+                        Text("Подпись IPA").font(.system(size: 22.5, weight: .bold)).foregroundStyle(SignetStyle.text)
+                        Text("Собери комплект и запусти переподпись.").font(.system(size: 10.8)).foregroundStyle(SignetStyle.muted)
+                    }
+                    Spacer()
+                    VStack(spacing: 5) {
+                        Image(systemName: "bolt.shield.fill").font(.system(size: 17.1, weight: .bold)).foregroundStyle(SignetStyle.purple)
+                        Text("Локально").font(.system(size: 9, weight: .semibold)).tracking(1).foregroundStyle(SignetStyle.green)
+                    }
+                    .frame(width: 58, height: 58)
+                    .signetGlass(cornerRadius: 16)
+                    
+                }
+                HStack(spacing: 8) {
+                    signingStatusChip("IPA", ready: ipaURL != nil)
+                    signingStatusChip("P12", ready: p12URL != nil)
+                    signingStatusChip("PROFILE", ready: profileURL != nil)
+                }
+                VStack(alignment: .leading, spacing: 13) {
+                    HStack {
+                        sectionLabel("Приложение")
+                        Spacer()
+                        Text("Обязательно").font(.system(size: 9, weight: .medium)).foregroundStyle(SignetStyle.muted)
+                    }
+                    signingFileCard(title: "Исходное приложение", subtitle: ipaURL?.lastPathComponent ?? "Выбери файл .ipa", icon: "app.dashed", ready: ipaURL != nil) { showIPA = true }
+                    Rectangle().fill(SignetStyle.line).frame(height: 1)
+                    HStack {
+                        sectionLabel("Сертификат")
+                        Spacer()
+                        Text("P12").font(.system(size: 8, weight: .heavy, design: .monospaced)).foregroundStyle(SignetStyle.muted)
+                    }
+                    signingFileCard(title: "Сертификат P12", subtitle: p12URL?.lastPathComponent ?? "Сертификат с приватным ключом", icon: "key.horizontal.fill", ready: p12URL != nil) { showP12 = true }
+                    HStack(spacing: 9) {
+                        Image(systemName: "lock.fill").foregroundStyle(SignetStyle.pink)
+                        Group {
+                            if showPassword { TextField("Пароль сертификата", text: $password) }
+                            else { SecureField("Пароль сертификата", text: $password) }
+                        }
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button { showPassword.toggle() } label: {
+                            Image(systemName: showPassword ? "eye.slash" : "eye").foregroundStyle(SignetStyle.muted)
+                        }
+                    }
+                    .font(.system(size: 11.7))
+                    .foregroundStyle(SignetStyle.text)
+                    .padding(14).signetGlass(cornerRadius: 13)
+                    Rectangle().fill(SignetStyle.line).frame(height: 1)
+                    HStack {
+                        sectionLabel("Профиль подписи")
+                        Spacer()
+                        Text("Профиль").font(.system(size: 8, weight: .heavy, design: .monospaced)).foregroundStyle(SignetStyle.muted)
+                    }
+                    signingFileCard(title: "Provisioning profile", subtitle: profileURL?.lastPathComponent ?? "Выбери .mobileprovision", icon: "doc.badge.gearshape", ready: profileURL != nil) { showProfile = true }
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionLabel("Идентификатор приложения")
+                        TextField("com.example.application", text: $bundleID)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                            .font(.system(size: 11.7, weight: .medium, design: .monospaced))
+                            .foregroundStyle(SignetStyle.text)
+                            .padding(14).signetGlass(cornerRadius: 13)
+                        Text("Bundle ID должен соответствовать разрешениям профиля.")
+                            .font(.system(size: 10)).foregroundStyle(SignetStyle.muted)
+                    }
+                }
+                .padding(12).signetGlass(cornerRadius: 18)
+                
+
+                Button(action: startSigning) {
+                    HStack(spacing: 10) {
+                        if busy { ProgressView().tint(Color(hex: 0x08100B)) }
+                        Image(systemName: busy ? "gearshape.2.fill" : "bolt.fill")
+                        Text(busy ? "Подписываю…" : "Подписать IPA")
+                            .tracking(0.7)
+                    }
+                    .font(.system(size: 11.7, weight: .semibold))
+                    .foregroundStyle(Color(hex: 0x08100B))
+                    .frame(maxWidth: .infinity).padding(18)
+                    .background(SignetStyle.purple, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .disabled(busy || ipaURL == nil || p12URL == nil || profileURL == nil || password.isEmpty || bundleID.isEmpty)
+                .opacity((busy || ipaURL == nil || p12URL == nil || profileURL == nil || password.isEmpty || bundleID.isEmpty) ? 0.42 : 1)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Circle().fill(error ? Color(hex: 0xFF7777) : (busy ? SignetStyle.amber : SignetStyle.green)).frame(width: 7, height: 7)
+                        Text(error ? "Ошибка" : (busy ? "Выполняется" : "Состояние")).font(.system(size: 9, weight: .heavy, design: .monospaced)).tracking(1)
+                            .foregroundStyle(error ? Color(hex: 0xFF7777) : SignetStyle.muted)
+                        Spacer()
+                        Text(busy ? "Работаю" : (error ? "Проверка" : "Готово")).font(.system(size: 8, weight: .black, design: .monospaced)).foregroundStyle(busy ? SignetStyle.amber : SignetStyle.muted)
+                    }
+                    Text(status).font(.system(size: 10.8)).foregroundStyle(SignetStyle.text)
+                    if busy { ProgressView().tint(SignetStyle.purple).progressViewStyle(.linear) }
+                }
+                .padding(12).signetGlass(cornerRadius: 15)
+                
+
+                if let outputURL {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 9) {
+                            Image(systemName: "checkmark.seal.fill").foregroundStyle(SignetStyle.green)
+                            Text("IPA готова").font(.system(size: 10, weight: .black, design: .monospaced)).tracking(1).foregroundStyle(SignetStyle.green)
+                        }
+                        Text(outputURL.lastPathComponent).font(.system(size: 10.8, weight: .semibold)).foregroundStyle(SignetStyle.text).lineLimit(2)
+                        Button {
+                            Task { await startDirectInstall() }
+                        } label: {
+                            Label(installing ? "Подготовка установки…" : "Установить", systemImage: "arrow.down.to.line")
+                                .font(.system(size: 12.6, weight: .semibold)).foregroundStyle(.white)
+                                .frame(maxWidth: .infinity).padding(13).background(SignetStyle.purple, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .disabled(installing)
+                        ShareLink(item: outputURL) {
+                            Label("Экспортировать IPA", systemImage: "square.and.arrow.down")
+                                .font(.system(size: 10.8, weight: .medium)).foregroundStyle(SignetStyle.purple)
+                                .frame(maxWidth: .infinity).padding(10)
+                        }
+                        Text("IPA остаётся на iPhone. HTTPS-манифест получает Bundle ID, название, версию и временную localhost-ссылку; сам IPA не загружается.")
+                            .font(.system(size: 10)).foregroundStyle(SignetStyle.muted)
+                        if localInstallServer != nil {
+                            Button {
+                                localInstallServer?.stop()
+                                localInstallServer = nil
+                                if installBackgroundTask != .invalid {
+                                    UIApplication.shared.endBackgroundTask(installBackgroundTask)
+                                    installBackgroundTask = .invalid
+                                }
+                                status = "Локальная раздача IPA остановлена."
+                            } label: {
+                                Label("Остановить установку", systemImage: "stop.circle")
+                                    .font(.system(size: 11, weight: .medium))
+                                    .foregroundStyle(SignetStyle.muted)
+                                    .frame(maxWidth: .infinity).padding(8)
+                            }
+                        }
+                    }
+                    .padding(12).signetGlass(cornerRadius: 17)
+                    
+                }
+
+                Text("Для Ad Hoc установки профиль должен содержать UDID этого iPhone. Не закрывай Signet, пока iOS не начнёт загрузку.")
+                    .font(.system(size: 10)).foregroundStyle(SignetStyle.muted).padding(.horizontal, 2)
+            }
+            .padding(.horizontal, 18).padding(.top, 9).padding(.bottom, 28)
+        }
+        .background {
+            SignetDocumentPicker(isPresented: $showIPA, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
+                if let url = urls.first { ipaURL = copyIntoDocuments(url); outputURL = nil }
+            }
+            SignetDocumentPicker(isPresented: $showP12, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
+                if let url = urls.first { p12URL = copyIntoDocuments(url); outputURL = nil }
+            }
+            SignetDocumentPicker(isPresented: $showProfile, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
+                if let url = urls.first {
+                    profileURL = copyIntoDocuments(url)
+                    if let localURL = profileURL, let data = try? Data(contentsOf: localURL), let profile = try? RorkSigner.decodeProvisioningProfile(data) {
+                        if let authorized = profile.explicitAuthorizedBundleIdentifier { bundleID = authorized }
+                        status = "Профиль прочитан · Team ID: \(profile.teamIdentifier)"
+                        error = false
+                    }
+                }
+            }
+        }
+        .onAppear(perform: loadSavedSigningAssets)
+    }
+
+    private func startDirectInstall() async {
+        guard let outputURL else { return }
+        installing = true
+        error = false
+        status = "Запускаю локальную раздачу IPA…"
+        localInstallServer?.stop()
+        localInstallServer = nil
+        let server = SignetLocalInstallServer()
+        do {
+            let packageURL = try server.start(ipa: outputURL)
+            localInstallServer = server
+            installBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Signet OTA install") {
+                server.stop()
+                if installBackgroundTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(installBackgroundTask)
+                    installBackgroundTask = .invalid
+                }
+            }
+            guard var components = URLComponents(string: "https://api.palera.in/genPlist") else {
+                throw NSError(domain: "SignetInstall", code: 1, userInfo: [NSLocalizedDescriptionKey: "Не удалось подготовить HTTPS-манифест."])
+            }
+            components.queryItems = [
+                URLQueryItem(name: "bundleid", value: bundleID),
+                URLQueryItem(name: "name", value: outputURL.deletingPathExtension().lastPathComponent),
+                URLQueryItem(name: "version", value: "1.0"),
+                URLQueryItem(name: "fetchurl", value: packageURL)
+            ]
+            guard let manifestURL = components.url else {
+                throw NSError(domain: "SignetInstall", code: 2, userInfo: [NSLocalizedDescriptionKey: "Некорректная ссылка манифеста."])
+            }
+            status = "Проверяю HTTPS-манифест установки…"
+            let (_, response) = try await URLSession.shared.data(from: manifestURL)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                throw NSError(domain: "SignetInstall", code: 3, userInfo: [NSLocalizedDescriptionKey: "Сервис манифеста недоступен. Проверь интернет и повтори."])
+            }
+            var allowed = CharacterSet.alphanumerics
+            allowed.insert(charactersIn: "-._~")
+            let encodedManifest = manifestURL.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed) ?? manifestURL.absoluteString
+            guard let installURL = URL(string: "itms-services://?action=download-manifest&url=\(encodedManifest)") else {
+                throw NSError(domain: "SignetInstall", code: 4, userInfo: [NSLocalizedDescriptionKey: "Не удалось сформировать ссылку iOS Installer."])
+            }
+            status = "Открываю системную установку iOS…"
+            installing = false
+            UIApplication.shared.open(installURL) { opened in
+                if opened {
+                    status = "Запрос отправлен iOS. Дождись системного окна установки."
+                } else {
+                    status = "iOS не приняла ссылку установки. Проверь совместимость сертификата и профиля."
+                    error = true
+                }
+            }
+        } catch {
+            server.stop()
+            localInstallServer = nil
+            installing = false
+            status = "Ошибка прямой установки: \(error.localizedDescription)"
+            self.error = true
+            if installBackgroundTask != .invalid {
+                UIApplication.shared.endBackgroundTask(installBackgroundTask)
+                installBackgroundTask = .invalid
+            }
+        }
+    }
+
+    private func loadSavedSigningAssets() {
+        let defaults = UserDefaults.standard
+        p12URL = nil
+        profileURL = nil
+        password = ""
+        var issues: [String] = []
+
+        if let name = defaults.string(forKey: "signet.activeP12") {
+            let url = documents.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: url.path),
+               let savedPassword = P12PasswordVault.password(for: name),
+               let data = try? Data(contentsOf: url),
+               let identity = try? SignetSigningEngine.validatePKCS12(data, password: savedPassword),
+               identity.certificateExpirationDate > Date() {
+                p12URL = url
+                password = savedPassword
+            } else {
+                issues.append("Сохранённый P12 отсутствует, пароль недоступен или сертификат истёк")
+            }
+        }
+
+        if let name = defaults.string(forKey: "signet.activeProfile") {
+            let url = documents.appendingPathComponent(name)
+            if FileManager.default.fileExists(atPath: url.path),
+               let data = try? Data(contentsOf: url),
+               let profile = try? RorkSigner.decodeProvisioningProfile(data),
+               !profile.isExpired() {
+                profileURL = url
+                if let authorized = profile.explicitAuthorizedBundleIdentifier {
+                    bundleID = authorized
+                }
+            } else {
+                issues.append("Сохранённый provisioning profile отсутствует или истёк")
+            }
+        }
+
+        if p12URL != nil && profileURL != nil {
+            status = "Сохранённые сертификат и профиль автоматически подключены. Перед подписью Signet проверит их совместимость."
+            error = false
+        } else if !issues.isEmpty {
+            status = issues.joined(separator: ". ") + "."
+            error = true
+        } else {
+            status = "Сохрани P12 с проверенным паролем и provisioning profile в разделе «Сертификаты»."
+            error = false
+        }
+    }
+
+    private func signingStatusChip(_ title: String, ready: Bool) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: ready ? "checkmark.circle.fill" : "circle.dashed")
+            Text(title)
+        }
+        .font(.system(size: 9, weight: .heavy, design: .monospaced))
+        .foregroundStyle(ready ? SignetStyle.green : SignetStyle.muted)
+        .frame(maxWidth: .infinity).padding(.vertical, 10)
+        .signetGlass(cornerRadius: 11)
+        
+    }
+
+    private func signingFileCard(title: String, subtitle: String, icon: String, ready: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.system(size: 15.3, weight: .semibold))
+                    .foregroundStyle(ready ? SignetStyle.green : SignetStyle.pink)
+                    .frame(width: 43, height: 43)
+                    .background((ready ? SignetStyle.green : SignetStyle.pink).opacity(0.11), in: RoundedRectangle(cornerRadius: 13))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.system(size: 10.8, weight: .bold)).foregroundStyle(SignetStyle.text)
+                    Text(subtitle).font(.system(size: 10)).foregroundStyle(SignetStyle.muted).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: ready ? "checkmark.circle.fill" : "plus.circle.fill")
+                    .font(.system(size: 16.2)).foregroundStyle(ready ? SignetStyle.green : SignetStyle.muted)
+            }
+            .padding(11).signetGlass(cornerRadius: 14)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sectionLabel(_ value: String) -> some View {
+        Text(value).font(.system(size: 10, weight: .semibold)).tracking(1.1).foregroundStyle(SignetStyle.muted)
+    }
+
+    private func filePickerRow(title: String, subtitle: String, icon: String, ready: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon).font(.system(size: 16.2, weight: .semibold))
+                    .foregroundStyle(ready ? SignetStyle.green : SignetStyle.purple)
+                    .frame(width: 43, height: 43).background((ready ? SignetStyle.green : SignetStyle.purple).opacity(0.13)).clipShape(RoundedRectangle(cornerRadius: 13))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.system(size: 11.7, weight: .semibold)).foregroundStyle(SignetStyle.text)
+                    Text(subtitle).font(.system(size: 10)).foregroundStyle(SignetStyle.muted).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: ready ? "checkmark.circle.fill" : "plus.circle")
+                    .font(.system(size: 17.1)).foregroundStyle(ready ? SignetStyle.green : SignetStyle.muted)
+            }.padding(12).background(SignetStyle.surface2).clipShape(RoundedRectangle(cornerRadius: 15))
+        }.buttonStyle(.plain)
+    }
+
+    private func copyIntoDocuments(_ source: URL) -> URL? {
+        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let destination = folder.appendingPathComponent(source.lastPathComponent)
+        do {
+            if source.standardizedFileURL == destination.standardizedFileURL { return destination }
+            if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
+            try FileManager.default.copyItem(at: source, to: destination)
+            return destination
+        } catch {
+            status = "Не удалось скопировать файл: \(error.localizedDescription)"
+            self.error = true
+            return nil
+        }
+    }
+
+    private func startSigning() {
+        guard let ipaURL, let p12URL, let profileURL else { return }
+        busy = true
+        error = false
+        outputURL = nil
+        status = "Проверяю сертификат, пароль и provisioning profile…"
+        let passwordValue = password
+        let bundleValue = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let outputFolder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Signed", isDirectory: true)
+        let output = outputFolder.appendingPathComponent(ipaURL.deletingPathExtension().lastPathComponent + "-signed.ipa")
+        Task.detached(priority: .userInitiated) {
+            do {
+                try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
+                let p12 = try Data(contentsOf: p12URL)
+                let profile = try Data(contentsOf: profileURL)
+                try SignetSigningEngine.sign(
+                    ipaURL: ipaURL,
+                    p12Data: p12,
+                    password: passwordValue,
+                    profileData: profile,
+                    bundleIdentifier: bundleValue,
+                    outputURL: output
+                )
+                DispatchQueue.main.async {
+                    busy = false
+                    outputURL = output
+                    status = "Подпись завершена. IPA готова к локальной OTA-установке."
+                    error = false
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    busy = false
+                    status = error.localizedDescription
+                    self.error = true
+                }
+            }
+        }
+    }
+}
+
+
+
+/// Streams a signed IPA from the app's loopback interface. The IPA itself is
+/// never uploaded; only install metadata and this temporary localhost URL are
+/// sent to the HTTPS manifest provider required by Apple's itms-services flow.
+final class SignetLocalInstallServer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var listener: Int32 = -1
+    private var running = false
+    private var port: UInt16 = 0
+    private var ipaURL: URL?
+    private let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    private let queue = DispatchQueue(label: "com.signet.local-ota", qos: .userInitiated, attributes: .concurrent)
+
+    func start(ipa: URL) throws -> String {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw posixError() }
+        var reuse: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+        var noPipe: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noPipe, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0, listen(fd, 8) == 0 else { let code = errno; close(fd); throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
+        var actual = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let named = withUnsafeMutablePointer(to: &actual) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        guard named == 0 else { let code = errno; close(fd); throw NSError(domain: NSPOSIXErrorDomain, code: Int(code)) }
+        lock.lock()
+        listener = fd
+        port = UInt16(bigEndian: actual.sin_port)
+        ipaURL = ipa
+        running = true
+        lock.unlock()
+        queue.async { [weak self] in self?.acceptLoop(fd) }
+        return "http://127.0.0.1:\(port)/\(token)/app.ipa"
+    }
+
+    func stop() {
+        lock.lock()
+        running = false
+        let fd = listener
+        listener = -1
+        port = 0
+        ipaURL = nil
+        lock.unlock()
+        if fd >= 0 { close(fd) }
+    }
+
+    private func acceptLoop(_ fd: Int32) {
+        while true {
+            lock.lock()
+            let active = running && listener == fd
+            lock.unlock()
+            if !active { return }
+            var p = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            guard poll(&p, 1, 500) > 0, p.revents & Int16(POLLIN) != 0 else { continue }
+            let client = accept(fd, nil, nil)
+            if client >= 0 {
+                var noPipe: Int32 = 1
+                _ = setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &noPipe, socklen_t(MemoryLayout<Int32>.size))
+                queue.async { [weak self] in self?.serve(client) }
+            }
+        }
+    }
+
+    private func serve(_ fd: Int32) {
+        defer { close(fd) }
+        var data = Data()
+        var bytes = [UInt8](repeating: 0, count: 4096)
+        while data.count < 32768 {
+            let count = recv(fd, &bytes, bytes.count, 0)
+            if count <= 0 { return }
+            data.append(contentsOf: bytes[0..<count])
+            if data.range(of: Data("\r\n\r\n".utf8)) != nil { break }
+        }
+        guard let headerEnd = data.range(of: Data("\r\n\r\n".utf8)),
+              let header = String(data: data[..<headerEnd.lowerBound], encoding: .utf8),
+              let first = header.components(separatedBy: "\r\n").first else { return }
+        let parts = first.split(separator: " ")
+        guard parts.count >= 2, parts[1] == "/\(token)/app.ipa",
+              parts[0] == "GET" || parts[0] == "HEAD" else {
+            send(fd, text: "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
+        }
+        lock.lock()
+        let file = ipaURL
+        let active = running
+        lock.unlock()
+        guard active, let file, let handle = try? FileHandle(forReadingFrom: file),
+              let size = try? handle.seekToEnd() else {
+            send(fd, text: "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            return
+        }
+        let rangeLine = header.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("range:") }
+        var start: UInt64 = 0
+        var end: UInt64 = size == 0 ? 0 : size - 1
+        var status = "200 OK"
+        var extra = ""
+        if let rangeLine, let value = rangeLine.split(separator: ":", maxSplits: 1).last {
+            let spec = value.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "bytes=", with: "")
+            let bounds = spec.split(separator: "-", maxSplits: 1)
+            if bounds.count == 2, let lower = UInt64(bounds[0]), lower < size {
+                start = lower
+                if let upper = UInt64(bounds[1]) { end = min(upper, size - 1) }
+                status = "206 Partial Content"
+                extra = "Content-Range: bytes \(start)-\(end)/\(size)\r\n"
+            }
+        }
+        let length = size == 0 ? 0 : end - start + 1
+        let response = "HTTP/1.1 \(status)\r\nContent-Type: application/octet-stream\r\nContent-Length: \(length)\r\nAccept-Ranges: bytes\r\n\(extra)Connection: close\r\n\r\n"
+        guard send(fd, text: response) else { try? handle.close(); return }
+        if parts[0] == "HEAD" { try? handle.close(); return }
+        _ = try? handle.seek(toOffset: start)
+        var remaining = length
+        while remaining > 0 {
+            lock.lock()
+            let stillRunning = running
+            lock.unlock()
+            guard stillRunning else { break }
+            let amount = Int(min(UInt64(1024 * 1024), remaining))
+            guard let chunk = try? handle.read(upToCount: amount), !chunk.isEmpty, send(fd, data: chunk) else { break }
+            remaining -= UInt64(chunk.count)
+        }
+        try? handle.close()
+    }
+
+    private func send(_ fd: Int32, text: String) -> Bool { send(fd, data: Data(text.utf8)) }
+    private func send(_ fd: Int32, data: Data) -> Bool {
+        var offset = 0
+        return data.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return true }
+            while offset < data.count {
+                let count = Darwin.send(fd, base.advanced(by: offset), data.count - offset, 0)
+                if count < 0 && errno == EINTR { continue }
+                if count <= 0 { return false }
+                offset += count
+            }
+            return true
+        }
+    }
+    private func posixError() -> NSError { NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+}
