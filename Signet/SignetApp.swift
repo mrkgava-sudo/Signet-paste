@@ -1,4 +1,8 @@
 import SwiftUI
-@main struct SignetApp: App {
-    var body: some Scene { WindowGroup { SignetView() } }
+
+@main
+struct SignetApp: App {
+    var body: some Scene {
+        WindowGroup { InstallerView() }
+    }
 }
