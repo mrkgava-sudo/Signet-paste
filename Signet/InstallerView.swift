@@ -11,7 +11,7 @@ private struct InstallerApp: Identifiable {
 }
 
 struct InstallerView: View {
-    @Environment(\\.openURL) private var openURL
+    @Environment(\.openURL) private var openURL
     @State private var selectedTab = 0
 
     private let apps: [InstallerApp] = [
