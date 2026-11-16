@@ -1,18 +1,32 @@
 name: Build Signet iOS
+
 on:
   workflow_dispatch:
   push:
     branches: [main]
+
+# Keep builds in order; a newer commit must not cancel the build currently producing an IPA.
+concurrency:
+  group: signet-ios-build-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
+    name: Compile and package unsigned IPA
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - name: Build unsigned app
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
         run: |
-          set -o pipefail
           xcodebuild -version
           swift --version
+
+      - name: Build unsigned iOS app
+        run: |
+          set -euo pipefail
           xcodebuild \
             -project Signet.xcodeproj \
             -scheme Signet \
@@ -20,11 +34,25 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath .signet-derived \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Package and validate IPA
+        run: |
+          set -euo pipefail
+          APP_PATH=".signet-derived/Build/Products/Release-iphoneos/Signet.app"
+          test -d "$APP_PATH"
           mkdir -p package/Payload
-          cp -R .signet-derived/Build/Products/Release-iphoneos/Signet.app package/Payload/
-          cd package
-          zip -r ../Signet-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
+          ditto "$APP_PATH" package/Payload/Signet.app
+          (
+            cd package
+            /usr/bin/zip -qry ../Signet-unsigned.ipa Payload
+          )
+          test -s Signet-unsigned.ipa
+          unzip -t Signet-unsigned.ipa
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
         with:
           name: Signet-unsigned-ipa
           path: Signet-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 90
