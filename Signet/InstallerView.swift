@@ -50,7 +50,7 @@ struct InstallerView: View {
                 .tabItem { Label("Главная", systemImage: "house") }
                 .tag(0)
             pairing
-                .tabItem { Label("Pairing", systemImage: "iphone.gen3.radiowaves.left.and.right") }
+                .tabItem { Label("Pairing", systemImage: "iphone.radiowaves.left.and.right") }
                 .tag(1)
             projects
                 .tabItem { Label("Проекты", systemImage: "square.grid.2x2") }
@@ -108,7 +108,7 @@ struct InstallerView: View {
                     NavigationLink {
                         pairing
                     } label: {
-                        Label("Настроить pairing", systemImage: "iphone.gen3.radiowaves.left.and.right")
+                        Label("Настроить pairing", systemImage: "iphone.radiowaves.left.and.right")
                     }
                 }
 
@@ -122,7 +122,7 @@ struct InstallerView: View {
             .navigationTitle("Installer")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Image(systemName: "shippingbox.fill")
                         .foregroundStyle(.blue)
                         .accessibilityLabel("Signet Paste Installer")
@@ -144,7 +144,7 @@ struct InstallerView: View {
                                 .foregroundStyle(.secondary)
                         }
                     } icon: {
-                        Image(systemName: "iphone.gen3.radiowaves.left.and.right")
+                        Image(systemName: "iphone.radiowaves.left.and.right")
                             .foregroundStyle(.blue)
                     }
                     .padding(.vertical, 4)
