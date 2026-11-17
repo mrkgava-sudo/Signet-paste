@@ -1,33 +1,34 @@
 # Signet Paste
 
-A native iOS installer hub for the Signet / SideStore / LiveContainer ecosystem.
+Signet Paste is built by combining the real **SideInstaller by FrizzleM** app and its Rust/Swift engine with the existing Signet IPA signer.
 
-## Current build milestone
+## Integrated app
 
-The iOS app target is now a native **Signet Paste installer interface**, not the Signet signer. It provides:
-- A home screen for SideStore, LiveContainer and Signet.
-- Links to the upstream release pages for each project.
-- A pairing guidance screen that points to the official SideInstaller and SideStore procedures.
-- A project list and a dark purple iOS-style interface.
-
-## Important implementation status
-
-This is the first installer-shell milestone. It does **not yet embed the SideStore pairing engine, Apple ID sign-in, 2FA flow, IPA download/install pipeline, or LiveContainer integration**. The pairing screen explicitly opens official documentation rather than pretending that pairing has completed. These integrations must be added and tested against upstream open-source implementations before describing them as functional.
-
-## Security and Apple limits
-
-Apple ID passwords, 2FA codes, private keys and pairing records must remain on-device and use supported upstream flows. Do not send them to project servers or chat.
-Free Apple developer provisioning limits remain unchanged.
-
-## Upstream projects
-
-- SideStore: https://github.com/SideStore/SideStore
-- LiveContainer: https://github.com/LiveContainer/LiveContainer
-- SideInstaller: https://github.com/FrizzleM/SideInstaller
-- Signet: https://github.com/mrkgava-sudo/iOS-signer
-
-This project must retain upstream copyright notices, licenses and attribution when source code is integrated.
+- SideInstaller is the application base: device pairing, iOS 27 Remote Pairing, LocalDevVPN connection, Apple ID sign-in and 2FA, certificate handling, IPA install pipeline, diagnostics and Live Activity remain upstream implementations.
+- Signet is added as a native tab inside the same app. Its existing IPA signing UI and signing engine are copied from this repository's `Signet/` sources and use the upstream RorkSign Swift package.
+- The upstream pairing and install engine is not reimplemented or replaced with placeholder screens.
+- The build pins SideInstaller to commit `73688730de0b11aaaeb6920a41a8105ef8e3edef` so the integration is reproducible.
 
 ## Build
 
-GitHub Actions builds an unsigned iOS IPA artifact. It must be signed with a compatible provisioning profile before installation.
+GitHub Actions checks out the pinned SideInstaller source, overlays the Signet files, adds the Signet tab and RorkSign package dependency, builds the Rust FFI framework, generates the Xcode project and compiles an unsigned IPA.
+
+The resulting artifact is **unsigned**. It must be signed with a compatible Apple provisioning setup before installation. The GitHub workflow does not collect Apple ID passwords, 2FA codes, certificates or pairing records.
+
+## Requirements
+
+- iOS 17.4 or later for the SideInstaller engine; iOS 27 supports on-device self-pairing.
+- Xcode 27.1+ / iOS 27.1 SDK and Rust toolchain as required by the pinned upstream build.
+- LocalDevVPN from the App Store for the supported on-device install workflow.
+
+## Upstream attribution and license
+
+SideInstaller by FrizzleM: https://github.com/FrizzleM/SideInstaller
+
+The SideInstaller source is used under its included `LICENSE.md`. This repository retains the upstream license and copyright notice in the build source. SideInstaller's license restricts commercial use and distribution of compiled binaries; obtain written permission from the upstream author before public or commercial binary distribution.
+
+Signet signer source: https://github.com/mrkgava-sudo/iOS-signer
+
+SideStore: https://github.com/SideStore/SideStore
+
+LiveContainer: https://github.com/LiveContainer/LiveContainer
