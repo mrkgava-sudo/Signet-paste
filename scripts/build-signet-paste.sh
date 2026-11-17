@@ -55,8 +55,8 @@ project = replace_once(
 )
 project = replace_once(
     project,
-    "PRODUCT_BUNDLE_IDENTIFIER: com.frizzle.sideinstaller",
-    "PRODUCT_BUNDLE_IDENTIFIER: com.signetpaste.ios",
+    "        PRODUCT_BUNDLE_IDENTIFIER: com.frizzle.sideinstaller\n",
+    "        PRODUCT_BUNDLE_IDENTIFIER: com.signetpaste.ios\n",
     "app bundle identifier"
 )
 
