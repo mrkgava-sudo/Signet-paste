@@ -59,6 +59,18 @@ project = replace_once(
     "        PRODUCT_BUNDLE_IDENTIFIER: com.signetpaste.ios\n",
     "app bundle identifier"
 )
+project = replace_once(
+    project,
+    "        PRODUCT_BUNDLE_IDENTIFIER: com.frizzle.sideinstaller.tests\n",
+    "        PRODUCT_BUNDLE_IDENTIFIER: com.signetpaste.ios.tests\n",
+    "unit test bundle identifier"
+)
+project = replace_once(
+    project,
+    "        PRODUCT_BUNDLE_IDENTIFIER: com.frizzle.sideinstaller.LiveActivity\n",
+    "        PRODUCT_BUNDLE_IDENTIFIER: com.signetpaste.ios.LiveActivity\n",
+    "Live Activity extension bundle identifier"
+)
 
 root_view = replace_once(
     root_view,
