@@ -1,58 +1,66 @@
-name: Build Signet Paste Installer
+name: Build Signet Paste
 
 on:
   workflow_dispatch:
   push:
     branches: [main]
 
-# Keep builds in order; a newer commit must not cancel the build currently producing an IPA.
 concurrency:
   group: signet-paste-${{ github.run_id }}
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
+env:
+  XCODE_VERSION: "27.1"
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  CARGO_TERM_COLOR: always
+
 jobs:
   build:
-    name: Compile and package unsigned installer IPA
-    runs-on: macos-26
-    timeout-minutes: 45
+    name: Build integrated SideInstaller + Signet
+    runs-on: xcode-27
+    timeout-minutes: 120
     steps:
-      - name: Checkout
+      - name: Checkout Signet Paste
         uses: actions/checkout@v4
 
-      - name: Show toolchain
-        run: |
-          xcodebuild -version
-          swift --version
-
-      - name: Build unsigned iOS app
+      - name: Select Xcode 27.1
+        shell: bash
         run: |
           set -euo pipefail
-          xcodebuild \
-            -project Signet.xcodeproj \
-            -scheme Signet \
-            -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath .signet-derived \
-            CODE_SIGNING_ALLOWED=NO
+          app=""
+          for candidate in "/Applications/Xcode_${XCODE_VERSION}.app" /Applications/Xcode_"${XCODE_VERSION}"_*.app; do
+            if [[ -d "$candidate" ]]; then app="$candidate"; break; fi
+          done
+          if [[ -z "$app" ]]; then
+            app="$(xcode-select -p)"
+            app="${app%/Contents/Developer}"
+            echo "::warning::Xcode 27.1 not found by exact name; using $app"
+          fi
+          echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
 
-      - name: Package and validate IPA
+      - name: Install build tools
+        shell: bash
         run: |
           set -euo pipefail
-          APP_PATH=".signet-derived/Build/Products/Release-iphoneos/Signet.app"
-          test -d "$APP_PATH"
-          mkdir -p package/Payload
-          ditto "$APP_PATH" package/Payload/Signet.app
-          (
-            cd package
-            /usr/bin/zip -qry ../Signet-unsigned.ipa Payload
-          )
-          test -s Signet-unsigned.ipa
-          unzip -t Signet-unsigned.ipa
+          command -v xcodegen >/dev/null || brew install xcodegen
+          rustup target add aarch64-apple-ios
+          rustc --version
+          cargo --version
+          xcodegen --version
+
+      - name: Integrate upstream engine and build
+        shell: bash
+        run: bash scripts/build-signet-paste.sh
 
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Signet-unsigned-ipa
-          path: Signet-unsigned.ipa
+          name: Signet-Paste-unsigned-IPA
+          path: ${{ runner.temp }}/signet-paste-build/Signet-Paste-unsigned.ipa
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 30
