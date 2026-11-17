@@ -57,10 +57,19 @@ jobs:
         shell: bash
         run: bash scripts/build-signet-paste.sh
 
-      - name: Upload unsigned IPA
+      # SideInstaller's license restricts binary redistribution. Keep the
+      # downloadable artifact available only when this repository is private.
+      - name: Upload unsigned IPA (private repository only)
+        if: ${{ github.event.repository.private == true }}
         uses: actions/upload-artifact@v4
         with:
           name: Signet-Paste-unsigned-IPA
           path: ${{ runner.temp }}/signet-paste-build/Signet-Paste-unsigned.ipa
           if-no-files-found: error
           retention-days: 30
+
+      - name: Explain artifact visibility
+        if: ${{ github.event.repository.private != true }}
+        shell: bash
+        run: |
+          echo "::notice::The build completed, but the IPA artifact is not uploaded because this repository is public. Make the repository private or obtain written permission from FrizzleM before distributing the binary."
