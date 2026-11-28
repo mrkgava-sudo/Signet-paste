@@ -8,7 +8,7 @@ import RorkSign
 import ZIPFoundation
 
 
-private struct IPAEditOptions {
+struct IPAEditOptions {
     var removeAppPlugins = false
     var removeWatchPlugins = false
     var lowerMinimumIOS = false
