@@ -46,7 +46,7 @@ private struct SignetPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.975 : 1)
             .opacity(configuration.isPressed ? 0.88 : 1)
-            .animation(.spring(response: 0.3, dampingFraction: 0.72), value: configuration.isPressed)
+            .animation(.spring(response: 0.8, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 
@@ -104,7 +104,7 @@ struct SignetView: View {
     private func navigateBack() {
         guard let previousTab = navigationHistory.popLast() else { return }
         navigationDirection = -1
-        withAnimation(.timingCurve(0.22, 0.8, 0.2, 1, duration: 0.3)) {
+        withAnimation(.timingCurve(0.22, 0.8, 0.2, 1, duration: 1.2)) {
             tab = previousTab
         }
     }
@@ -146,7 +146,7 @@ struct SignetView: View {
             guard tab != index else { return }
             navigationHistory.append(tab)
             navigationDirection = index > tab ? 1 : -1
-            let duration = 0.3
+            let duration = 1.2
             withAnimation(.timingCurve(0.22, 0.8, 0.2, 1, duration: duration)) {
                 tab = index
             }
