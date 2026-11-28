@@ -46,11 +46,12 @@ private struct SignetPressStyle: ButtonStyle {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.975 : 1)
             .opacity(configuration.isPressed ? 0.88 : 1)
-            .animation(.spring(response: 0.8, dampingFraction: 0.72), value: configuration.isPressed)
+            .animation(.spring(response: 0.3 / animationSpeed, dampingFraction: 0.72), value: configuration.isPressed)
     }
 }
 
 struct SignetView: View {
+    @AppStorage("signet.animationSpeed") private var animationSpeed = 1.0
     @State private var tab = 1
     @State private var navigationDirection: CGFloat = 1
     @State private var navigationHistory: [Int] = []
@@ -104,7 +105,7 @@ struct SignetView: View {
     private func navigateBack() {
         guard let previousTab = navigationHistory.popLast() else { return }
         navigationDirection = -1
-        withAnimation(.timingCurve(0.22, 0.8, 0.2, 1, duration: 1.2)) {
+        withAnimation(.timingCurve(0.22, 0.8, 0.2, 1, duration: 0.3 / animationSpeed)) {
             tab = previousTab
         }
     }
@@ -146,7 +147,7 @@ struct SignetView: View {
             guard tab != index else { return }
             navigationHistory.append(tab)
             navigationDirection = index > tab ? 1 : -1
-            let duration = 1.2
+            let duration = 0.3 / animationSpeed
             withAnimation(.timingCurve(0.22, 0.8, 0.2, 1, duration: duration)) {
                 tab = index
             }
@@ -164,6 +165,7 @@ struct SignetView: View {
 
 private struct SettingsPanel: View {
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("signet.animationSpeed") private var animationSpeed = 1.0
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack {
@@ -174,6 +176,20 @@ private struct SettingsPanel: View {
                 Spacer()
                 Button("Готово") { dismiss() }.font(.system(size: 11.7, weight: .bold)).foregroundStyle(SignetStyle.purple)
             }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("Скорость анимаций").font(.system(size: 11.7, weight: .medium)).foregroundStyle(SignetStyle.muted)
+                    Spacer()
+                    Text(String(format: "%.1f×", animationSpeed)).font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(SignetStyle.purple)
+                }
+                Slider(value: $animationSpeed, in: 0.3...5.0, step: 0.1).tint(SignetStyle.purple)
+                HStack {
+                    Text("0.3× · Медленно")
+                    Spacer()
+                    Text("5.0× · Быстро")
+                }.font(.system(size: 9.5)).foregroundStyle(SignetStyle.muted)
+            }
+            .padding(14).signetGlass(cornerRadius: 13)
             settingsLine("Версия интерфейса", value: "SIGNET / 2.0")
             settingsLine("Обработка файлов", value: "Локально на устройстве")
             settingsLine("Минимальная iOS", value: "iOS 16")
