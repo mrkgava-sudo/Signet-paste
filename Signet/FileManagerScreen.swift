@@ -39,7 +39,7 @@ struct FileManagerScreen: View {
                 Menu {
                     Button { showNewFolder = true } label: { Label("Новая папка", systemImage: "folder.badge.plus") }
                     Button { showImport = true } label: { Label("Импортировать", systemImage: "square.and.arrow.down") }
-                    Button { zipCurrentFolder() } label: { Label("Упаковать текущую папку", systemImage: " архивbox") }
+                    Button { zipCurrentFolder() } label: { Label("Упаковать текущую папку", systemImage: "archivebox") }
                     Button { directory = root; refresh() } label: { Label("На главную", systemImage: "house") }
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 19, weight: .bold)).foregroundStyle(.white)
@@ -115,7 +115,10 @@ struct FileManagerScreen: View {
         .sheet(isPresented: $showMove) {
             NavigationStack {
                 List(folders, id: \.standardizedFileURL) { folder in
-                    Button(folder.lastPathComponent) { moveSelected(to: folder); showMove = false }
+                    let title = folder.standardizedFileURL == root.standardizedFileURL
+                        ? "Signet / Корень"
+                        : folder.path.replacingOccurrences(of: root.path + "/", with: "")
+                    Button(title) { moveSelected(to: folder); showMove = false }
                 }
                 .navigationTitle("Переместить в")
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { showMove = false } } }
@@ -189,8 +192,24 @@ struct FileManagerScreen: View {
         catch { notify(error.localizedDescription) }
     }
     private func prepareMove() {
-        folders = ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
-            .filter { (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true }
+        var destinations = [root]
+        if let enumerator = fm.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let url as URL in enumerator {
+                let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                guard isDirectory else { continue }
+                if let selected, selected.hasDirectoryPath,
+                   url.standardizedFileURL.path.hasPrefix(selected.standardizedFileURL.path + "/") {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                destinations.append(url)
+            }
+        }
+        folders = destinations
     }
     private func moveSelected(to folder: URL) {
         guard let selected else { return }
