@@ -60,8 +60,10 @@ enum SignetSigningEngine {
             try FileManager.default.removeItem(at: outputURL)
         }
         let normalizedIPA = try makeRorkCompatibleIPA(from: ipaURL)
-        if normalizedIPA != ipaURL {
-            defer { try? FileManager.default.removeItem(at: normalizedIPA.deletingLastPathComponent()) }
+        defer {
+            if normalizedIPA != ipaURL {
+                try? FileManager.default.removeItem(at: normalizedIPA.deletingLastPathComponent())
+            }
         }
         _ = try RorkSigner.signIPA(
             at: normalizedIPA,
@@ -105,7 +107,7 @@ enum SignetSigningEngine {
         guard hasDuplicateDirectory else { return source }
 
         let workspace = fm.temporaryDirectory
-            .appendingPathComponent("Signet-IPA-Normalize-\\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("Signet-IPA-Normalize-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
         let staging = workspace.appendingPathComponent("Files", isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
@@ -124,13 +126,13 @@ enum SignetSigningEngine {
             let path = entry.path
             let components = path.split(separator: "/", omittingEmptySubsequences: false)
             guard !path.isEmpty, !path.hasPrefix("/"),
-                  !path.contains("\\\\"), !path.contains("\\0"),
+                  !path.contains("\\"), !path.contains("\0"),
                   components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
-                throw RorkSignError.invalidArchive("IPA содержит небезопасный путь: \\(path).")
+                throw RorkSignError.invalidArchive("IPA содержит небезопасный путь: \(path).")
             }
             let key = path.lowercased()
             guard seenFiles.insert(key).inserted else {
-                throw RorkSignError.invalidArchive("IPA содержит повторяющийся файл: \\(path).")
+                throw RorkSignError.invalidArchive("IPA содержит повторяющийся файл: \(path).")
             }
 
             let destination = staging.appendingPathComponent(path)
