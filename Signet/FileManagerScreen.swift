@@ -267,20 +267,40 @@ struct FileManagerScreen: View {
     }
     private func zipCurrentFolder() { zip(directory) }
     private func zip(_ folder: URL) {
-        let output = uniqueURL(folder.deletingLastPathComponent().appendingPathComponent(folder.lastPathComponent + ".zip"))
+        let isRootFolder = folder.standardizedFileURL == root.standardizedFileURL
+        // Keep a root archive inside SignetFolder so it remains visible in this file manager.
+        // Subfolder archives stay beside the selected folder, as before.
+        let outputDirectory = isRootFolder ? folder : folder.deletingLastPathComponent()
+        let output = uniqueURL(outputDirectory.appendingPathComponent(folder.lastPathComponent + ".zip"))
         do {
-            guard let archive = Archive(url: output, accessMode: .create) else { throw NSError(domain: "SignetArchive", code: 1, userInfo: [NSLocalizedDescriptionKey: "Не удалось создать ZIP."]) }
-            let base = folder.deletingLastPathComponent()
-            guard let enumerator = fm.enumerator(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { throw NSError(domain: "SignetArchive", code: 2, userInfo: [NSLocalizedDescriptionKey: "Не удалось прочитать папку."]) }
+            guard let archive = Archive(url: output, accessMode: .create) else {
+                throw NSError(domain: "SignetArchive", code: 1, userInfo: [NSLocalizedDescriptionKey: "Не удалось создать ZIP."])
+            }
+            let base = folder.deletingLastPathComponent().standardizedFileURL
+            guard let enumerator = fm.enumerator(
+                at: folder,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                throw NSError(domain: "SignetArchive", code: 2, userInfo: [NSLocalizedDescriptionKey: "Не удалось прочитать папку."])
+            }
             for case let file as URL in enumerator {
+                // The root ZIP is created inside the folder being archived; never add it to itself.
+                if file.standardizedFileURL == output.standardizedFileURL { continue }
                 let values = try file.resourceValues(forKeys: [.isDirectoryKey])
                 if values.isDirectory == true { continue }
-                let path = String(file.path.dropFirst(base.path.count + 1))
+                let filePath = file.standardizedFileURL.path
+                let basePath = base.path.hasSuffix("/") ? base.path : base.path + "/"
+                guard filePath.hasPrefix(basePath) else { continue }
+                let path = String(filePath.dropFirst(basePath.count))
                 try archive.addEntry(with: path, fileURL: file, compressionMethod: .deflate)
             }
             notify("Архив создан: \(output.lastPathComponent)")
             refresh()
-        } catch { notify(error.localizedDescription) }
+        } catch {
+            try? fm.removeItem(at: output)
+            notify(error.localizedDescription)
+        }
     }
     private func unzipSelected() {
         guard let selected else { return }
