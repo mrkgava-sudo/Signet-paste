@@ -42,6 +42,8 @@ extension View {
 
 
 private struct SignetPressStyle: ButtonStyle {
+    @AppStorage("signet.animationSpeed") private var animationSpeed = 1.0
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(configuration.isPressed ? 0.975 : 1)
