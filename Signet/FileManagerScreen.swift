@@ -95,6 +95,19 @@ struct FileManagerScreen: View {
         }
         .background(Color.black.ignoresSafeArea())
         .animation(.easeInOut(duration: 0.32), value: directory)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 18, coordinateSpace: .local)
+                .onEnded { value in
+                    let horizontal = value.translation.width
+                    let vertical = value.translation.height
+                    guard value.startLocation.x <= 32,
+                          horizontal >= 85,
+                          abs(horizontal) > abs(vertical) * 1.35,
+                          directory.standardizedFileURL != root.standardizedFileURL
+                    else { return }
+                    navigateToParent()
+                }
+        )
          .onAppear {
             try? SignetStorage.ensureStructure()
             directory = root
