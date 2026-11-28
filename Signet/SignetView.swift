@@ -53,6 +53,7 @@ private struct SignetPressStyle: ButtonStyle {
 struct SignetView: View {
     @State private var tab = 1
     @State private var navigationDirection: CGFloat = 1
+    @State private var navigationHistory: [Int] = []
     @State private var showSettings = false
 
     var body: some View {
@@ -69,6 +70,17 @@ struct SignetView: View {
                     }
                 }
                 .id(tab)
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 18)
+                        .onEnded { value in
+                            let horizontal = value.translation.width
+                            let vertical = value.translation.height
+                            guard value.startLocation.x <= 28,
+                                  horizontal > 75,
+                                  abs(horizontal) > abs(vertical) * 1.3 else { return }
+                            navigateBack()
+                        }
+                )
                 .transition(.asymmetric(
                     insertion: .offset(x: navigationDirection * 28)
                         .combined(with: .opacity)
@@ -86,6 +98,14 @@ struct SignetView: View {
             SettingsPanel()
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func navigateBack() {
+        guard let previousTab = navigationHistory.popLast() else { return }
+        navigationDirection = -1
+        withAnimation(.timingCurve(0.22, 0.8, 0.2, 1, duration: 0.5)) {
+            tab = previousTab
         }
     }
 
@@ -124,6 +144,7 @@ struct SignetView: View {
     private func navItem(_ icon: String, _ title: String, _ index: Int) -> some View {
         Button {
             guard tab != index else { return }
+            navigationHistory.append(tab)
             navigationDirection = index > tab ? 1 : -1
             let duration = navigationDirection < 0 ? 0.5 : 0.42
             withAnimation(.timingCurve(0.22, 0.8, 0.2, 1, duration: duration)) {
