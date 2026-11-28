@@ -60,7 +60,9 @@ enum SignetSigningEngine {
             try FileManager.default.removeItem(at: outputURL)
         }
         let normalizedIPA = try makeRorkCompatibleIPA(from: ipaURL)
-        defer { try? FileManager.default.removeItem(at: normalizedIPA.deletingLastPathComponent()) }
+        if normalizedIPA != ipaURL {
+            defer { try? FileManager.default.removeItem(at: normalizedIPA.deletingLastPathComponent()) }
+        }
         _ = try RorkSigner.signIPA(
             at: normalizedIPA,
             outputURL: outputURL,
@@ -85,6 +87,23 @@ enum SignetSigningEngine {
     /// collisions while preserving large files through file-backed extraction.
     private static func makeRorkCompatibleIPA(from source: URL) throws -> URL {
         let fm = FileManager.default
+        guard let input = Archive(url: source, accessMode: .read) else {
+            throw RorkSignError.invalidArchive("Не удалось открыть IPA для проверки ZIP.")
+        }
+
+        // Fast metadata-only pass: ordinary archives go straight to RorkSign
+        // without extracting or recompressing their contents.
+        var directoryPaths = Set<String>()
+        var hasDuplicateDirectory = false
+        for entry in input where entry.type == .directory {
+            let key = entry.path.lowercased()
+            if !directoryPaths.insert(key).inserted {
+                hasDuplicateDirectory = true
+                break
+            }
+        }
+        guard hasDuplicateDirectory else { return source }
+
         let workspace = fm.temporaryDirectory
             .appendingPathComponent("Signet-IPA-Normalize-\\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
@@ -92,8 +111,7 @@ enum SignetSigningEngine {
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         let normalizedURL = workspace.appendingPathComponent("normalized.ipa")
 
-        guard let input = Archive(url: source, accessMode: .read),
-              let output = Archive(url: normalizedURL, accessMode: .create) else {
+        guard let output = Archive(url: normalizedURL, accessMode: .create) else {
             throw RorkSignError.invalidArchive("Не удалось открыть IPA для нормализации ZIP.")
         }
 
