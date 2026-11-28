@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 import ZIPFoundation
 
 struct FileManagerScreen: View {
-    @State private var directory: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    @State private var directory: URL = SignetStorage.root
     @State private var entries: [URL] = []
     @State private var search = ""
     @State private var showImport = false
@@ -23,7 +23,7 @@ struct FileManagerScreen: View {
     private var visibleEntries: [URL] {
         entries.filter { search.isEmpty || $0.lastPathComponent.localizedCaseInsensitiveContains(search) }
     }
-    private var root: URL { fm.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+    private var root: URL { SignetStorage.root }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -58,7 +58,7 @@ struct FileManagerScreen: View {
             .padding(.horizontal, 14).padding(.vertical, 14)
 
             HStack {
-                Text(directory.standardizedFileURL == root.standardizedFileURL ? "НА IPHONE" : directory.lastPathComponent.uppercased())
+                Text(directory.standardizedFileURL == root.standardizedFileURL ? "SIGNET FOLDER" : directory.lastPathComponent.uppercased())
                     .font(.system(size: 10, weight: .bold, design: .monospaced)).tracking(1)
                     .foregroundStyle(.white.opacity(0.55))
                 Spacer()
@@ -89,7 +89,11 @@ struct FileManagerScreen: View {
             }
         }
         .background(Color.black.ignoresSafeArea())
-        .onAppear(perform: refresh)
+         .onAppear {
+            try? SignetStorage.ensureStructure()
+            directory = root
+            refresh()
+        }
         .background {
             SignetDocumentPicker(isPresented: $showImport, allowedContentTypes: [.item], allowsMultipleSelection: true) { urls in
                 urls.forEach(importFile)
@@ -116,7 +120,7 @@ struct FileManagerScreen: View {
             NavigationStack {
                 List(folders, id: \.standardizedFileURL) { folder in
                     let title = folder.standardizedFileURL == root.standardizedFileURL
-                        ? "Signet / Корень"
+                        ? "SignetFolder / Корень"
                         : folder.path.replacingOccurrences(of: root.path + "/", with: "")
                     Button(title) { moveSelected(to: folder); showMove = false }
                 }
