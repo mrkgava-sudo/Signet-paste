@@ -29,7 +29,7 @@ struct FileManagerScreen: View {
         VStack(spacing: 0) {
             HStack {
                 if directory.standardizedFileURL != root.standardizedFileURL {
-                    Button { directory = directory.deletingLastPathComponent(); refresh() } label: {
+                    Button { navigateToParent() } label: {
                         Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.cyan)
                     }
                 }
@@ -40,7 +40,7 @@ struct FileManagerScreen: View {
                     Button { showNewFolder = true } label: { Label("Новая папка", systemImage: "folder.badge.plus") }
                     Button { showImport = true } label: { Label("Импортировать", systemImage: "square.and.arrow.down") }
                     Button { zipCurrentFolder() } label: { Label("Упаковать текущую папку", systemImage: "archivebox") }
-                    Button { directory = root; refresh() } label: { Label("На главную", systemImage: "house") }
+                    Button { navigateToRoot() } label: { Label("На главную", systemImage: "house") }
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 19, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 46, height: 46).background(Color.white.opacity(0.12), in: Circle())
@@ -94,6 +94,7 @@ struct FileManagerScreen: View {
             }
         }
         .background(Color.black.ignoresSafeArea())
+        .animation(.easeInOut(duration: 0.32), value: directory)
          .onAppear {
             try? SignetStorage.ensureStructure()
             directory = root
@@ -155,12 +156,12 @@ struct FileManagerScreen: View {
         }
         .frame(minHeight: 58).contentShape(Rectangle())
         .onTapGesture {
-            if isDirectory { directory = url; refresh() }
+            if isDirectory { navigateInto(url) }
             else if url.pathExtension.lowercased() == "zip" { selected = url; unzipSelected() }
         }
         .contextMenu {
             if isDirectory {
-                Button { directory = url; refresh() } label: { Label("Открыть", systemImage: "folder") }
+                Button { navigateInto(url) } label: { Label("Открыть", systemImage: "folder") }
                 Button { zip(url) } label: { Label("Упаковать в ZIP", systemImage: "archivebox") }
             } else if url.pathExtension.lowercased() == "zip" {
                 Button { selected = url; unzipSelected() } label: { Label("Распаковать", systemImage: "archivebox") }
@@ -169,6 +170,28 @@ struct FileManagerScreen: View {
             Button { selected = url; prepareMove(); showMove = true } label: { Label("Переместить", systemImage: "folder") }
             ShareLink(item: url) { Label("Поделиться / экспортировать", systemImage: "square.and.arrow.up") }
             Button(role: .destructive) { remove(url) } label: { Label("Удалить", systemImage: "trash") }
+        }
+    }
+
+    private func navigateInto(_ url: URL) {
+        withAnimation(.easeInOut(duration: 0.32)) {
+            directory = url
+            refresh()
+        }
+    }
+
+    private func navigateToParent() {
+        guard directory.standardizedFileURL != root.standardizedFileURL else { return }
+        withAnimation(.easeInOut(duration: 0.32)) {
+            directory = directory.deletingLastPathComponent()
+            refresh()
+        }
+    }
+
+    private func navigateToRoot() {
+        withAnimation(.easeInOut(duration: 0.32)) {
+            directory = root
+            refresh()
         }
     }
 
