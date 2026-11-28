@@ -1,4 +1,4 @@
-name: Build Signet Paste
+name: Build Signet
 
 on:
   workflow_dispatch:
@@ -6,70 +6,53 @@ on:
     branches: [main]
 
 concurrency:
-  group: signet-paste-${{ github.run_id }}
-  cancel-in-progress: false
+  group: signet-ios-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
-env:
-  XCODE_VERSION: "27.1"
-  HOMEBREW_NO_AUTO_UPDATE: "1"
-  HOMEBREW_NO_INSTALL_CLEANUP: "1"
-  CARGO_TERM_COLOR: always
-
 jobs:
   build:
-    name: Build integrated SideInstaller + Signet
-    runs-on: xcode-27
-    timeout-minutes: 120
+    name: Build standalone Signet
+    runs-on: macos-15
+    timeout-minutes: 45
     steps:
-      - name: Checkout Signet Paste
+      - name: Checkout Signet
         uses: actions/checkout@v4
 
-      - name: Select Xcode 27.1
-        shell: bash
+      - name: Select Xcode
         run: |
           set -euo pipefail
-          app=""
-          for candidate in "/Applications/Xcode_${XCODE_VERSION}.app" /Applications/Xcode_"${XCODE_VERSION}"_*.app; do
-            if [[ -d "$candidate" ]]; then app="$candidate"; break; fi
-          done
-          if [[ -z "$app" ]]; then
-            app="$(xcode-select -p)"
-            app="${app%/Contents/Developer}"
-            echo "::warning::Xcode 27.1 not found by exact name; using $app"
-          fi
-          echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
+          xcodebuild -version
+          xcodebuild -resolvePackageDependencies -project Signet.xcodeproj -scheme Signet
 
-      - name: Install build tools
-        shell: bash
+      - name: Build unsigned app
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
-          rustup target add aarch64-apple-ios
-          rustc --version
-          cargo --version
-          xcodegen --version
+          xcodebuild \
+            -project Signet.xcodeproj \
+            -scheme Signet \
+            -sdk iphoneos \
+            -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/SignetDerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
 
-      - name: Integrate upstream engine and build
-        shell: bash
-        run: bash scripts/build-signet-paste.sh
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/SignetDerivedData/Build/Products/Release-iphoneos/Signet.app"
+          test -d "$APP"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/ipa/Payload/Signet.app"
+          (cd "$RUNNER_TEMP/ipa" && ditto -c -k --sequesterRsrc --keepParent Payload "$GITHUB_WORKSPACE/Signet-unsigned.ipa")
+          unzip -t Signet-unsigned.ipa
 
-      # SideInstaller's license restricts binary redistribution. Keep the
-      # downloadable artifact available only when this repository is private.
-      - name: Upload unsigned IPA (private repository only)
-        if: ${{ github.event.repository.private == true }}
+      - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Signet-Paste-unsigned-IPA
-          path: ${{ runner.temp }}/signet-paste-build/Signet-Paste-unsigned.ipa
+          name: Signet-unsigned-IPA
+          path: Signet-unsigned.ipa
           if-no-files-found: error
-          retention-days: 30
-
-      - name: Explain artifact visibility
-        if: ${{ github.event.repository.private != true }}
-        shell: bash
-        run: |
-          echo "::notice::The build completed, but the IPA artifact is not uploaded because this repository is public. Make the repository private or obtain written permission from FrizzleM before distributing the binary."
+          retention-days: 14
