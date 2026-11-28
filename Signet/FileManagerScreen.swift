@@ -94,7 +94,7 @@ struct FileManagerScreen: View {
             }
         }
         .background(Color.black.ignoresSafeArea())
-        .animation(.easeInOut(duration: 0.32), value: directory)
+        .animation(.easeInOut(duration: 0.3), value: directory)
         .simultaneousGesture(
             DragGesture(minimumDistance: 18, coordinateSpace: .local)
                 .onEnded { value in
@@ -187,7 +187,7 @@ struct FileManagerScreen: View {
     }
 
     private func navigateInto(_ url: URL) {
-        withAnimation(.easeInOut(duration: 0.32)) {
+        withAnimation(.easeInOut(duration: 0.3)) {
             directory = url
             refresh()
         }
@@ -195,14 +195,14 @@ struct FileManagerScreen: View {
 
     private func navigateToParent() {
         guard directory.standardizedFileURL != root.standardizedFileURL else { return }
-        withAnimation(.easeInOut(duration: 0.32)) {
+        withAnimation(.easeInOut(duration: 0.3)) {
             directory = directory.deletingLastPathComponent()
             refresh()
         }
     }
 
     private func navigateToRoot() {
-        withAnimation(.easeInOut(duration: 0.32)) {
+        withAnimation(.easeInOut(duration: 0.3)) {
             directory = root
             refresh()
         }
