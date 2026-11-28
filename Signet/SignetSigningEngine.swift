@@ -5,6 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Darwin
 import RorkSign
+import ZIPFoundation
 
 
 enum SignetSigningEngine {
@@ -58,8 +59,10 @@ enum SignetSigningEngine {
         if FileManager.default.fileExists(atPath: outputURL.path) {
             try FileManager.default.removeItem(at: outputURL)
         }
+        let normalizedIPA = try makeRorkCompatibleIPA(from: ipaURL)
+        defer { try? FileManager.default.removeItem(at: normalizedIPA.deletingLastPathComponent()) }
         _ = try RorkSigner.signIPA(
-            at: ipaURL,
+            at: normalizedIPA,
             outputURL: outputURL,
             identity: identity,
             options: AppSigningOptions(
@@ -75,6 +78,51 @@ enum SignetSigningEngine {
             throw RorkSignError.invalidArchive("Подписывающий движок не создал корректный выходной IPA.")
         }
     }
+    /// Rebuilds the IPA without explicit directory records. Some exporters
+    /// write repeated directory entries (commonly META-INF/); directory
+    /// records carry no payload and RorkSign creates parent folders while
+    /// extracting files. Keeping file entries intact avoids directory-record
+    /// collisions while preserving large files through file-backed extraction.
+    private static func makeRorkCompatibleIPA(from source: URL) throws -> URL {
+        let fm = FileManager.default
+        let workspace = fm.temporaryDirectory
+            .appendingPathComponent("Signet-IPA-Normalize-\\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+        let staging = workspace.appendingPathComponent("Files", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        let normalizedURL = workspace.appendingPathComponent("normalized.ipa")
+
+        guard let input = Archive(url: source, accessMode: .read),
+              let output = Archive(url: normalizedURL, accessMode: .create) else {
+            throw RorkSignError.invalidArchive("Не удалось открыть IPA для нормализации ZIP.")
+        }
+
+        var seenFiles = Set<String>()
+        for entry in input {
+            // Directory records are structural only. RorkSign creates all
+            // parent directories when it extracts the corresponding files.
+            if entry.type == .directory { continue }
+
+            let path = entry.path
+            let components = path.split(separator: "/", omittingEmptySubsequences: false)
+            guard !path.isEmpty, !path.hasPrefix("/"),
+                  !path.contains("\\\\"), !path.contains("\\0"),
+                  components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
+                throw RorkSignError.invalidArchive("IPA содержит небезопасный путь: \\(path).")
+            }
+            let key = path.lowercased()
+            guard seenFiles.insert(key).inserted else {
+                throw RorkSignError.invalidArchive("IPA содержит повторяющийся файл: \\(path).")
+            }
+
+            let destination = staging.appendingPathComponent(path)
+            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = try input.extract(entry, to: destination)
+            try output.addEntry(with: path, fileURL: destination, compressionMethod: .deflate)
+        }
+        return normalizedURL
+    }
+
 }
 
 
