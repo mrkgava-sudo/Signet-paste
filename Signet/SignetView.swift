@@ -54,7 +54,7 @@ struct SignetView: View {
                     case 0: Sources()
                     case 1: SignerScreen()
                     case 2: Certs()
-                    default: Library()
+                    default: FileManagerScreen()
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
