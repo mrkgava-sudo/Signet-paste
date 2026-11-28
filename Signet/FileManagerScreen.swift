@@ -79,6 +79,11 @@ struct FileManagerScreen: View {
                             .listRowBackground(Color.black)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) { remove(url) } label: { Label("Удалить", systemImage: "trash") }
+                                Button {
+                                    selected = url
+                                    prepareMove()
+                                    showMove = true
+                                } label: { Label("Переместить", systemImage: "folder") }.tint(.purple)
                                 Button { selected = url; renameName = url.lastPathComponent; showRename = true } label: { Label("Переименовать", systemImage: "pencil") }.tint(.blue)
                             }
                     }
