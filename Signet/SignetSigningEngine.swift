@@ -103,13 +103,21 @@ enum SignetSigningEngine {
                 let rawPath = entry.path
                 let components = rawPath.split(separator: "/", omittingEmptySubsequences: true)
                 guard !rawPath.hasPrefix("/"),
-                      !rawPath.contains("\\\\"),
+                      !rawPath.contains("\\"),
                       !rawPath.contains("\0"),
                       !components.isEmpty,
                       components.allSatisfy({ $0 != "." && $0 != ".." }) else {
                     throw RorkSignError.invalidArchive("В IPA найден небезопасный путь: \(rawPath)")
                 }
 
+                var ancestor = root
+                for component in components.dropLast() {
+                    ancestor.appendPathComponent(String(component))
+                    let ancestorAttributes = try? fileManager.attributesOfItem(atPath: ancestor.path)
+                    if (ancestorAttributes?[.type] as? FileAttributeType) == .typeSymbolicLink {
+                        throw RorkSignError.invalidArchive("Путь IPA проходит через символическую ссылку: \\(rawPath)")
+                    }
+                }
                 let destination = components.reduce(root) {
                     $0.appendingPathComponent(String($1))
                 }
