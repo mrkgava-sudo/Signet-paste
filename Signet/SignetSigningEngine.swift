@@ -5,6 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Darwin
 import RorkSign
+import ZIPFoundation
 
 
 enum SignetSigningEngine {
@@ -58,8 +59,11 @@ enum SignetSigningEngine {
         if FileManager.default.fileExists(atPath: outputURL.path) {
             try FileManager.default.removeItem(at: outputURL)
         }
+        let normalizedIPA = try normalizeIPA(ipaURL)
+        defer { try? FileManager.default.removeItem(at: normalizedIPA.deletingLastPathComponent()) }
+
         _ = try RorkSigner.signIPA(
-            at: ipaURL,
+            at: normalizedIPA,
             outputURL: outputURL,
             identity: identity,
             options: AppSigningOptions(
@@ -73,6 +77,94 @@ enum SignetSigningEngine {
         guard FileManager.default.fileExists(atPath: outputURL.path),
               let outputSize = outputValues.fileSize, outputSize > 0 else {
             throw RorkSignError.invalidArchive("Подписывающий движок не создал корректный выходной IPA.")
+        }
+    }
+
+
+    /// Rebuilds the input IPA through ZIPFoundation before RorkSign sees it.
+    /// Some real-world IPAs contain conflicting duplicate ZIP records (for
+    /// example, META-INF recorded both as a file and as a directory). Resolve
+    /// those records in an isolated workspace while preserving files,
+    /// directories, symlinks, and executable permissions.
+    private static func normalizeIPA(_ sourceURL: URL) throws -> URL {
+        let fileManager = FileManager.default
+        let workspace = fileManager.temporaryDirectory
+            .appendingPathComponent("SignetIPA-\(UUID().uuidString)", isDirectory: true)
+        let root = workspace.appendingPathComponent("ArchiveRoot", isDirectory: true)
+        let normalizedURL = workspace.appendingPathComponent("normalized.ipa")
+
+        do {
+            try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+            guard let input = Archive(url: sourceURL, accessMode: .read) else {
+                throw RorkSignError.invalidArchive("Не удалось открыть исходный IPA как ZIP-архив.")
+            }
+
+            for entry in input {
+                let rawPath = entry.path
+                let components = rawPath.split(separator: "/", omittingEmptySubsequences: true)
+                guard !rawPath.hasPrefix("/"),
+                      !rawPath.contains("\\\\"),
+                      !rawPath.contains("\0"),
+                      !components.isEmpty,
+                      components.allSatisfy({ $0 != "." && $0 != ".." }) else {
+                    throw RorkSignError.invalidArchive("В IPA найден небезопасный путь: \(rawPath)")
+                }
+
+                let destination = components.reduce(root) {
+                    $0.appendingPathComponent(String($1))
+                }
+                let attributes = try? fileManager.attributesOfItem(atPath: destination.path)
+                let existingType = attributes?[.type] as? FileAttributeType
+
+                if entry.type == .directory {
+                    if existingType != .typeDirectory {
+                        if existingType != nil {
+                            try fileManager.removeItem(at: destination)
+                        }
+                        try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
+                    }
+                    continue
+                }
+
+                // A directory wins over a conflicting same-name file entry:
+                // descendants such as META-INF/* must remain extractable.
+                if existingType == .typeDirectory {
+                    continue
+                }
+                if existingType != nil {
+                    try fileManager.removeItem(at: destination)
+                }
+                try fileManager.createDirectory(
+                    at: destination.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                try input.extract(entry, to: destination)
+            }
+
+            guard let output = Archive(url: normalizedURL, accessMode: .create) else {
+                throw RorkSignError.invalidArchive("Не удалось создать нормализованный IPA.")
+            }
+            guard let enumerator = fileManager.enumerator(
+                at: root,
+                includingPropertiesForKeys: nil,
+                options: []
+            ) else {
+                throw RorkSignError.invalidArchive("Не удалось прочитать распакованный IPA.")
+            }
+
+            for case let fileURL as URL in enumerator {
+                let relativePath = String(fileURL.path.dropFirst(root.path.count + 1))
+                guard !relativePath.isEmpty else { continue }
+                try output.addEntry(
+                    with: relativePath,
+                    fileURL: fileURL,
+                    compressionMethod: .deflate
+                )
+            }
+            return normalizedURL
+        } catch {
+            try? fileManager.removeItem(at: workspace)
+            throw error
         }
     }
 
