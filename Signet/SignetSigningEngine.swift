@@ -81,11 +81,10 @@ enum SignetSigningEngine {
     }
 
 
-    /// Rebuilds the input IPA through ZIPFoundation before RorkSign sees it.
-    /// Some real-world IPAs contain conflicting duplicate ZIP records (for
-    /// example, META-INF recorded both as a file and as a directory). Resolve
-    /// those records in an isolated workspace while preserving files,
-    /// directories, symlinks, and executable permissions.
+    /// Mirrors Ksign's ZIPFoundation extraction flow: extract into an isolated
+    /// work directory, then rebuild a clean IPA for the signing engine.
+    /// Directory paths are collected before extraction so a conflicting ZIP
+    /// record such as a file named META-INF cannot block META-INF/ contents.
     private static func normalizeIPA(_ sourceURL: URL) throws -> URL {
         let fileManager = FileManager.default
         let workspace = fileManager.temporaryDirectory
@@ -99,9 +98,12 @@ enum SignetSigningEngine {
                 throw RorkSignError.invalidArchive("Не удалось открыть исходный IPA как ZIP-архив.")
             }
 
-            for entry in input {
+            let entries = Array(input)
+            var directoryPaths = Set<String>()
+            var validatedPaths: [(entry: Entry, path: String, components: [String])] = []
+            for entry in entries {
                 let rawPath = entry.path
-                let components = rawPath.split(separator: "/", omittingEmptySubsequences: true)
+                let components = rawPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
                 guard !rawPath.hasPrefix("/"),
                       !rawPath.contains("\\"),
                       !rawPath.contains("\0"),
@@ -110,50 +112,59 @@ enum SignetSigningEngine {
                     throw RorkSignError.invalidArchive("В IPA найден небезопасный путь: \(rawPath)")
                 }
 
-                var ancestor = root
-                for component in components.dropLast() {
-                    ancestor.appendPathComponent(String(component))
-                    let ancestorAttributes = try? fileManager.attributesOfItem(atPath: ancestor.path)
-                    let ancestorType = ancestorAttributes?[.type] as? FileAttributeType
-                    if ancestorType == .typeSymbolicLink {
-                        throw RorkSignError.invalidArchive("Путь IPA проходит через символическую ссылку: \(rawPath)")
-                    }
-                    if ancestorType != .typeDirectory {
-                        if ancestorType != nil {
-                            try fileManager.removeItem(at: ancestor)
-                        }
-                        try fileManager.createDirectory(at: ancestor, withIntermediateDirectories: true)
-                    }
-                }
-                let destination = components.reduce(root) {
-                    $0.appendingPathComponent(String($1))
-                }
-                let attributes = try? fileManager.attributesOfItem(atPath: destination.path)
-                let existingType = attributes?[.type] as? FileAttributeType
+                let path = components.joined(separator: "/")
+                validatedPaths.append((entry, path, components))
 
                 if entry.type == .directory {
-                    if existingType != .typeDirectory {
-                        if existingType != nil {
-                            try fileManager.removeItem(at: destination)
-                        }
-                        try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
+                    directoryPaths.insert(path)
+                }
+                if components.count > 1 {
+                    for length in 1..<components.count {
+                        directoryPaths.insert(components.prefix(length).joined(separator: "/"))
                     }
-                    continue
                 }
+            }
 
-                // A directory wins over a conflicting same-name file entry:
-                // descendants such as META-INF/* must remain extractable.
-                if existingType == .typeDirectory {
-                    continue
+            // Create every directory before extracting files, independent of
+            // the order in which ZIP records happen to be stored.
+            for path in directoryPaths.sorted(by: { $0.filter({ $0 == "/" }).count < $1.filter({ $0 == "/" }).count }) {
+                let destination = path.split(separator: "/").reduce(root) {
+                    $0.appendingPathComponent(String($1), isDirectory: true)
                 }
-                if existingType != nil {
+                let values = try? fileManager.attributesOfItem(atPath: destination.path)
+                if (values?[.type] as? FileAttributeType) == .typeSymbolicLink {
+                    try fileManager.removeItem(at: destination)
+                } else if (values != nil,
+                          (values?[.type] as? FileAttributeType) != .typeDirectory) {
                     try fileManager.removeItem(at: destination)
                 }
-                try fileManager.createDirectory(
-                    at: destination.deletingLastPathComponent(),
-                    withIntermediateDirectories: true
-                )
-                try input.extract(entry, to: destination)
+                try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
+            }
+
+            var extractedFiles = Set<String>()
+            for item in validatedPaths where item.entry.type != .directory {
+                // A directory wins if the same ZIP path is also recorded as a
+                // file (for example META-INF plus META-INF/manifest).
+                guard !directoryPaths.contains(item.path) else { continue }
+
+                var ancestor = root
+                for component in item.components.dropLast() {
+                    ancestor.appendPathComponent(component, isDirectory: true)
+                    let values = try? fileManager.attributesOfItem(atPath: ancestor.path)
+                    if (values?[.type] as? FileAttributeType) == .typeSymbolicLink {
+                        throw RorkSignError.invalidArchive("Путь IPA проходит через символическую ссылку: \(item.path)")
+                    }
+                }
+
+                let destination = item.components.reduce(root) {
+                    $0.appendingPathComponent($1)
+                }
+                if extractedFiles.contains(item.path),
+                   fileManager.fileExists(atPath: destination.path) {
+                    try fileManager.removeItem(at: destination)
+                }
+                try input.extract(item.entry, to: destination)
+                extractedFiles.insert(item.path)
             }
 
             guard let output = Archive(url: normalizedURL, accessMode: .create) else {
@@ -161,13 +172,15 @@ enum SignetSigningEngine {
             }
             guard let enumerator = fileManager.enumerator(
                 at: root,
-                includingPropertiesForKeys: nil,
+                includingPropertiesForKeys: [.isDirectoryKey],
                 options: []
             ) else {
                 throw RorkSignError.invalidArchive("Не удалось прочитать распакованный IPA.")
             }
 
             for case let fileURL as URL in enumerator {
+                let values = try fileURL.resourceValues(forKeys: [.isDirectoryKey])
+                if values.isDirectory == true { continue }
                 let relativePath = String(fileURL.path.dropFirst(root.path.count + 1))
                 guard !relativePath.isEmpty else { continue }
                 try output.addEntry(
