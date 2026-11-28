@@ -5,7 +5,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Darwin
 import RorkSign
-import ZIPFoundation
 
 
 enum SignetSigningEngine {
@@ -59,14 +58,8 @@ enum SignetSigningEngine {
         if FileManager.default.fileExists(atPath: outputURL.path) {
             try FileManager.default.removeItem(at: outputURL)
         }
-        let normalizedIPA = try makeRorkCompatibleIPA(from: ipaURL)
-        defer {
-            if normalizedIPA != ipaURL {
-                try? FileManager.default.removeItem(at: normalizedIPA.deletingLastPathComponent())
-            }
-        }
         _ = try RorkSigner.signIPA(
-            at: normalizedIPA,
+            at: ipaURL,
             outputURL: outputURL,
             identity: identity,
             options: AppSigningOptions(
@@ -81,66 +74,6 @@ enum SignetSigningEngine {
               let outputSize = outputValues.fileSize, outputSize > 0 else {
             throw RorkSignError.invalidArchive("Подписывающий движок не создал корректный выходной IPA.")
         }
-    }
-    /// Rebuilds the IPA without explicit directory records. Some exporters
-    /// write repeated directory entries (commonly META-INF/); directory
-    /// records carry no payload and RorkSign creates parent folders while
-    /// extracting files. Keeping file entries intact avoids directory-record
-    /// collisions while preserving large files through file-backed extraction.
-    private static func makeRorkCompatibleIPA(from source: URL) throws -> URL {
-        let fm = FileManager.default
-        guard let input = Archive(url: source, accessMode: .read) else {
-            throw RorkSignError.invalidArchive("Не удалось открыть IPA для проверки ZIP.")
-        }
-
-        // Fast metadata-only pass: ordinary archives go straight to RorkSign
-        // without extracting or recompressing their contents.
-        var directoryPaths = Set<String>()
-        var hasDuplicateDirectory = false
-        for entry in input where entry.type == .directory {
-            let key = entry.path.lowercased()
-            if !directoryPaths.insert(key).inserted {
-                hasDuplicateDirectory = true
-                break
-            }
-        }
-        guard hasDuplicateDirectory else { return source }
-
-        let workspace = fm.temporaryDirectory
-            .appendingPathComponent("Signet-IPA-Normalize-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
-        let staging = workspace.appendingPathComponent("Files", isDirectory: true)
-        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        let normalizedURL = workspace.appendingPathComponent("normalized.ipa")
-
-        guard let output = Archive(url: normalizedURL, accessMode: .create) else {
-            throw RorkSignError.invalidArchive("Не удалось открыть IPA для нормализации ZIP.")
-        }
-
-        var seenFiles = Set<String>()
-        for entry in input {
-            // Directory records are structural only. RorkSign creates all
-            // parent directories when it extracts the corresponding files.
-            if entry.type == .directory { continue }
-
-            let path = entry.path
-            let components = path.split(separator: "/", omittingEmptySubsequences: false)
-            guard !path.isEmpty, !path.hasPrefix("/"),
-                  !path.contains("\\"), !path.contains("\0"),
-                  components.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else {
-                throw RorkSignError.invalidArchive("IPA содержит небезопасный путь: \(path).")
-            }
-            let key = path.lowercased()
-            guard seenFiles.insert(key).inserted else {
-                throw RorkSignError.invalidArchive("IPA содержит повторяющийся файл: \(path).")
-            }
-
-            let destination = staging.appendingPathComponent(path)
-            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            _ = try input.extract(entry, to: destination)
-            try output.addEntry(with: path, fileURL: destination, compressionMethod: .deflate)
-        }
-        return normalizedURL
     }
 
 }
@@ -347,14 +280,14 @@ struct SignerScreen: View {
         }
         .background {
             SignetDocumentPicker(isPresented: $showIPA, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
-                if let url = urls.first { ipaURL = copyIntoDocuments(url); outputURL = nil }
+                if let url = urls.first { ipaURL = copyIntoSignetFolder(url, subfolder: SignetStorage.unsignedApps); outputURL = nil }
             }
             SignetDocumentPicker(isPresented: $showP12, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
-                if let url = urls.first { p12URL = copyIntoDocuments(url); outputURL = nil }
+                if let url = urls.first { p12URL = copyIntoSignetFolder(url, subfolder: SignetStorage.certificates); outputURL = nil }
             }
             SignetDocumentPicker(isPresented: $showProfile, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
                 if let url = urls.first {
-                    profileURL = copyIntoDocuments(url)
+                    profileURL = copyIntoSignetFolder(url, subfolder: SignetStorage.profiles)
                     if let localURL = profileURL, let data = try? Data(contentsOf: localURL), let profile = try? RorkSigner.decodeProvisioningProfile(data) {
                         if let authorized = profile.explicitAuthorizedBundleIdentifier { bundleID = authorized }
                         status = "Профиль прочитан · Team ID: \(profile.teamIdentifier)"
@@ -364,7 +297,7 @@ struct SignerScreen: View {
             }
             SignetDocumentPicker(isPresented: $showTweaks, allowedContentTypes: [.item], allowsMultipleSelection: true) { urls in
                 for url in urls where url.pathExtension.lowercased() == "dylib" {
-                    if let local = copyIntoDocuments(url), !tweakURLs.contains(local) { tweakURLs.append(local) }
+                    if let local = copyIntoSignetFolder(url, subfolder: SignetStorage.tweaks), !tweakURLs.contains(local) { tweakURLs.append(local) }
                 }
                 if urls.contains(where: { $0.pathExtension.lowercased() != "dylib" }) {
                     status = "Пока поддерживаются отдельные .dylib файлы. .deb-пакеты требуют отдельной распаковки."
@@ -446,7 +379,7 @@ struct SignerScreen: View {
         var issues: [String] = []
 
         if let name = defaults.string(forKey: "signet.activeP12") {
-            let url = documents.appendingPathComponent(name)
+            let url = SignetStorage.storedFile(named: name, in: SignetStorage.certificates)
             if FileManager.default.fileExists(atPath: url.path),
                let savedPassword = P12PasswordVault.password(for: name),
                let data = try? Data(contentsOf: url),
@@ -460,7 +393,7 @@ struct SignerScreen: View {
         }
 
         if let name = defaults.string(forKey: "signet.activeProfile") {
-            let url = documents.appendingPathComponent(name)
+            let url = SignetStorage.storedFile(named: name, in: SignetStorage.profiles)
             if FileManager.default.fileExists(atPath: url.path),
                let data = try? Data(contentsOf: url),
                let profile = try? RorkSigner.decodeProvisioningProfile(data),
@@ -539,16 +472,19 @@ struct SignerScreen: View {
         }.buttonStyle(.plain)
     }
 
-    private func copyIntoDocuments(_ source: URL) -> URL? {
-        let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let destination = folder.appendingPathComponent(source.lastPathComponent)
+    private func copyIntoSignetFolder(_ source: URL, subfolder: String) -> URL? {
+        let access = source.startAccessingSecurityScopedResource()
+        defer { if access { source.stopAccessingSecurityScopedResource() } }
         do {
+            try SignetStorage.ensureStructure()
+            let folder = SignetStorage.folder(subfolder)
+            let destination = folder.appendingPathComponent(source.lastPathComponent)
             if source.standardizedFileURL == destination.standardizedFileURL { return destination }
             if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
             try FileManager.default.copyItem(at: source, to: destination)
             return destination
         } catch {
-            status = "Не удалось скопировать файл: \(error.localizedDescription)"
+            status = "Не удалось сохранить файл в SignetFolder: \(error.localizedDescription)"
             self.error = true
             return nil
         }
@@ -564,10 +500,11 @@ struct SignerScreen: View {
         let bundleValue = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedTweaks = tweakURLs
         let weakMode = weakTweaks
-        let outputFolder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Signed", isDirectory: true)
+        let outputFolder = SignetStorage.folder(SignetStorage.signedApps)
         let output = outputFolder.appendingPathComponent(ipaURL.deletingPathExtension().lastPathComponent + "-signed.ipa")
         Task.detached(priority: .userInitiated) {
             do {
+                try SignetStorage.ensureStructure()
                 try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
                 let p12 = try Data(contentsOf: p12URL)
                 let profile = try Data(contentsOf: profileURL)
