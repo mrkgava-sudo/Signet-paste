@@ -134,8 +134,8 @@ enum SignetSigningEngine {
                 let values = try? fileManager.attributesOfItem(atPath: destination.path)
                 if (values?[.type] as? FileAttributeType) == .typeSymbolicLink {
                     try fileManager.removeItem(at: destination)
-                } else if (values != nil,
-                          (values?[.type] as? FileAttributeType) != .typeDirectory) {
+                } else if values != nil &&
+                           (values?[.type] as? FileAttributeType) != .typeDirectory {
                     try fileManager.removeItem(at: destination)
                 }
                 try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
