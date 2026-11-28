@@ -212,6 +212,8 @@ struct SignerScreen: View {
     @State private var password = ""
     @State private var showPassword = false
     @State private var bundleID = ""
+    @State private var signedBundleID: String?
+    @State private var signingProgress = 0.0
     @State private var busy = false
     @State private var status = "Добавь IPA, сертификат и профиль, чтобы начать."
     @State private var error = false
@@ -345,7 +347,16 @@ struct SignerScreen: View {
                         Text(busy ? "Работаю" : (error ? "Проверка" : "Готово")).font(.system(size: 8, weight: .black, design: .monospaced)).foregroundStyle(busy ? SignetStyle.amber : SignetStyle.muted)
                     }
                     Text(status).font(.system(size: 10.8)).foregroundStyle(SignetStyle.text)
-                    if busy { ProgressView().tint(SignetStyle.purple).progressViewStyle(.linear) }
+                    if busy {
+                        VStack(alignment: .trailing, spacing: 5) {
+                            ProgressView(value: signingProgress)
+                                .tint(SignetStyle.purple)
+                                .progressViewStyle(.linear)
+                            Text("\(Int(signingProgress * 100))%")
+                                .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                .foregroundStyle(SignetStyle.muted)
+                        }
+                    }
                 }
                 .padding(12).signetGlass(cornerRadius: 15)
                 
@@ -449,7 +460,7 @@ struct SignerScreen: View {
                 throw NSError(domain: "SignetInstall", code: 1, userInfo: [NSLocalizedDescriptionKey: "Не удалось подготовить HTTPS-манифест."])
             }
             components.queryItems = [
-                URLQueryItem(name: "bundleid", value: bundleID),
+                URLQueryItem(name: "bundleid", value: signedBundleID ?? bundleID),
                 URLQueryItem(name: "name", value: outputURL.deletingPathExtension().lastPathComponent),
                 URLQueryItem(name: "version", value: "1.0"),
                 URLQueryItem(name: "fetchurl", value: packageURL)
@@ -615,9 +626,11 @@ struct SignerScreen: View {
         busy = true
         error = false
         outputURL = nil
+        signedBundleID = nil
+        signingProgress = 0.03
         status = "Проверяю сертификат, пароль и provisioning profile…"
         let passwordValue = password
-        let bundleValue = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let requestedBundleValue = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedTweaks = tweakURLs
         let weakMode = weakTweaks
         let outputFolder = SignetStorage.folder(SignetStorage.signedApps)
@@ -627,26 +640,50 @@ struct SignerScreen: View {
                 try SignetStorage.ensureStructure()
                 try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
                 let p12 = try Data(contentsOf: p12URL)
-                let profile = try Data(contentsOf: profileURL)
+                let profileData = try Data(contentsOf: profileURL)
+                let profile = try RorkSigner.decodeProvisioningProfile(profileData)
+                let finalBundleValue: String
+                if profile.explicitAuthorizedBundleIdentifier == nil {
+                    let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8).lowercased()
+                    let candidate = "\(requestedBundleValue).signet\(suffix)"
+                    guard profile.supportsBundleIdentifier(candidate) else {
+                        throw RorkSignError.invalidProvisioningProfile("Профиль не разрешает уникальный Bundle ID \(candidate). Проверь wildcard-разрешения профиля.")
+                    }
+                    finalBundleValue = candidate
+                } else {
+                    finalBundleValue = requestedBundleValue
+                }
+                DispatchQueue.main.async {
+                    signingProgress = 0.12
+                    status = "Подготавливаю IPA и уникальный Bundle ID…"
+                    signedBundleID = finalBundleValue
+                }
+                let p12 = p12
+                DispatchQueue.main.async {
+                    signingProgress = 0.25
+                    status = "Подписываю приложение…"
+                }
                 try SignetSigningEngine.sign(
                     ipaURL: ipaURL,
                     p12Data: p12,
                     password: passwordValue,
-                    profileData: profile,
-                    bundleIdentifier: bundleValue,
+                    profileData: profileData,
+                    bundleIdentifier: finalBundleValue,
                     outputURL: output,
                     tweakURLs: selectedTweaks,
                     weakTweaks: weakMode
                 )
                 DispatchQueue.main.async {
+                    signingProgress = 1
                     busy = false
                     outputURL = output
-                    status = "Подпись завершена. IPA готова к локальной OTA-установке."
+                    status = "Подпись завершена. IPA готова к локальной OTA-установке. Bundle ID: \(finalBundleValue)"
                     error = false
                 }
             } catch {
                 DispatchQueue.main.async {
                     busy = false
+                    signingProgress = 0
                     status = error.localizedDescription
                     self.error = true
                 }
