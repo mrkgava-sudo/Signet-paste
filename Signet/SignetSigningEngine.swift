@@ -100,8 +100,8 @@ enum SignetSigningEngine {
 
             let entries = Array(input)
             var directoryPaths = Set<String>()
-            var validatedPaths: [(entry: Entry, path: String, components: [String])] = []
-            for entry in entries {
+            var validatedPaths: [(index: Int, path: String, components: [String])] = []
+            for (entryIndex, entry) in entries.enumerated() {
                 let rawPath = entry.path
                 let components = rawPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
                 guard !rawPath.hasPrefix("/"),
@@ -113,7 +113,7 @@ enum SignetSigningEngine {
                 }
 
                 let path = components.joined(separator: "/")
-                validatedPaths.append((entry, path, components))
+                validatedPaths.append((entryIndex, path, components))
 
                 if entry.type == .directory {
                     directoryPaths.insert(path)
@@ -142,7 +142,7 @@ enum SignetSigningEngine {
             }
 
             var extractedFiles = Set<String>()
-            for item in validatedPaths where item.entry.type != .directory {
+            for item in validatedPaths where entries[item.index].type != .directory {
                 // A directory wins if the same ZIP path is also recorded as a
                 // file (for example META-INF plus META-INF/manifest).
                 guard !directoryPaths.contains(item.path) else { continue }
@@ -163,7 +163,7 @@ enum SignetSigningEngine {
                    fileManager.fileExists(atPath: destination.path) {
                     try fileManager.removeItem(at: destination)
                 }
-                try input.extract(item.entry, to: destination)
+                try input.extract(entries[item.index], to: destination)
                 extractedFiles.insert(item.path)
             }
 
