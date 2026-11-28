@@ -42,6 +42,7 @@ extension View {
 
 struct SignetView: View {
     @State private var tab = 1
+    @State private var navigationDirection: CGFloat = 1
     @State private var showSettings = false
 
     var body: some View {
@@ -57,6 +58,11 @@ struct SignetView: View {
                     default: FileManagerScreen()
                     }
                 }
+                .id(tab)
+                .transition(.asymmetric(
+                    insertion: .offset(x: navigationDirection * 34).combined(with: .opacity),
+                    removal: .offset(x: navigationDirection * -22).combined(with: .opacity)
+                ))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 bottomBar
             }
@@ -102,7 +108,13 @@ struct SignetView: View {
     }
 
     private func navItem(_ icon: String, _ title: String, _ index: Int) -> some View {
-        Button { tab = index } label: {
+        Button {
+            guard tab != index else { return }
+            navigationDirection = index > tab ? 1 : -1
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) {
+                tab = index
+            }
+        } label: {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 15.3, weight: .regular))
                 Text(title).font(.system(size: 9, weight: .medium))
