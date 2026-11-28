@@ -658,7 +658,6 @@ struct SignerScreen: View {
                     status = "Подготавливаю IPA и уникальный Bundle ID…"
                     signedBundleID = finalBundleValue
                 }
-                let p12 = p12
                 DispatchQueue.main.async {
                     signingProgress = 0.25
                     status = "Подписываю приложение…"
