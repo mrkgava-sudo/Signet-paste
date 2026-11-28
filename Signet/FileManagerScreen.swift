@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 import ZIPFoundation
 
 struct FileManagerScreen: View {
+    @AppStorage("signet.animationSpeed") private var animationSpeed = 1.0
     @State private var directory: URL = SignetStorage.root
     @State private var entries: [URL] = []
     @State private var search = ""
@@ -94,7 +95,7 @@ struct FileManagerScreen: View {
             }
         }
         .background(Color.black.ignoresSafeArea())
-        .animation(.easeInOut(duration: 1.2), value: directory)
+        .animation(.easeInOut(duration: 0.3 / animationSpeed), value: directory)
         .simultaneousGesture(
             DragGesture(minimumDistance: 18, coordinateSpace: .local)
                 .onEnded { value in
@@ -187,7 +188,7 @@ struct FileManagerScreen: View {
     }
 
     private func navigateInto(_ url: URL) {
-        withAnimation(.easeInOut(duration: 1.2)) {
+        withAnimation(.easeInOut(duration: 0.3 / animationSpeed)) {
             directory = url
             refresh()
         }
@@ -195,14 +196,14 @@ struct FileManagerScreen: View {
 
     private func navigateToParent() {
         guard directory.standardizedFileURL != root.standardizedFileURL else { return }
-        withAnimation(.easeInOut(duration: 1.2)) {
+        withAnimation(.easeInOut(duration: 0.3 / animationSpeed)) {
             directory = directory.deletingLastPathComponent()
             refresh()
         }
     }
 
     private func navigateToRoot() {
-        withAnimation(.easeInOut(duration: 1.2)) {
+        withAnimation(.easeInOut(duration: 0.3 / animationSpeed)) {
             directory = root
             refresh()
         }
