@@ -8,10 +8,15 @@ Signet is a standalone native iOS IPA signing app.
 - Sign IPA packages locally with the RorkSign engine.
 - Import and validate P12 certificates and provisioning profiles.
 - Browse user-configured GitHub IPA catalogs.
+- Browse, search, import, rename, move, share, and delete files in the local file manager.
+- Create folders and pack/unpack ZIP archives.
+- Optionally inject one or more `.dylib` tweaks before the final IPA signing pass, including weak-load mode.
 - Manage signed IPA files in the local library.
 - Start a local HTTPS install flow for the signed IPA.
 
 Signing credentials and private keys are handled on-device. The CI workflow builds an **unsigned** app package and does not request Apple ID passwords, 2FA codes, certificates, or pairing records.
+
+Tweak injection currently accepts standalone `.dylib` files. Debian `.deb` packages are not unpacked by the app yet.
 
 ## Requirements
 
