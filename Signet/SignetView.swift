@@ -343,7 +343,10 @@ struct Home: View {
             guard source.pathExtension.lowercased() == "ipa" else {
                 throw NSError(domain: "SignetImport", code: 1, userInfo: [NSLocalizedDescriptionKey: "Нужен файл .ipa."])
             }
-            let destination = documents.appendingPathComponent(source.lastPathComponent)
+            let access = source.startAccessingSecurityScopedResource()
+            defer { if access { source.stopAccessingSecurityScopedResource() } }
+            try SignetStorage.ensureStructure()
+            let destination = SignetStorage.folder(SignetStorage.unsignedApps).appendingPathComponent(source.lastPathComponent)
             if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
             try FileManager.default.copyItem(at: source, to: destination)
             let bytes = (try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
@@ -354,7 +357,8 @@ struct Home: View {
     }
 
     private func refresh() {
-        let files = (try? FileManager.default.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil)) ?? []
+        try? SignetStorage.ensureStructure()
+        let files = (try? FileManager.default.contentsOfDirectory(at: SignetStorage.folder(SignetStorage.unsignedApps), includingPropertiesForKeys: nil)) ?? []
         let ipaFiles = files.filter { $0.pathExtension.lowercased() == "ipa" }
         ipaCount = ipaFiles.count
         certCount = (UserDefaults.standard.stringArray(forKey: "certs") ?? []).count
@@ -470,7 +474,7 @@ struct Certs: View {
             }
         }
         .sheet(item: $activeP12) { item in
-            P12PasswordSheet(filename: item.id, fileURL: documents.appendingPathComponent(item.id)) { result in
+            P12PasswordSheet(filename: item.id, fileURL: SignetStorage.storedFile(named: item.id, in: SignetStorage.certificates)) { result in
                 names = UserDefaults.standard.stringArray(forKey: "certs") ?? names
                 note = result
                 // Saving the P12 password completes the pair in one action
@@ -495,8 +499,8 @@ struct Certs: View {
             return
         }
         do {
-            let p12URL = documents.appendingPathComponent(p12Name)
-            let profileURL = documents.appendingPathComponent(profileName)
+            let p12URL = SignetStorage.storedFile(named: p12Name, in: SignetStorage.certificates)
+            let profileURL = SignetStorage.storedFile(named: profileName, in: SignetStorage.profiles)
             guard FileManager.default.fileExists(atPath: p12URL.path),
                   FileManager.default.fileExists(atPath: profileURL.path) else {
                 throw NSError(domain: "SignetCredentials", code: 1, userInfo: [NSLocalizedDescriptionKey: "Один из файлов не найден. Импортируй сертификат и профиль заново."])
@@ -537,7 +541,11 @@ struct Certs: View {
                 }
 
                 let name = source.lastPathComponent
-                let destination = documents.appendingPathComponent(name)
+                try SignetStorage.ensureStructure()
+                let destinationFolder = ext == "p12" ? SignetStorage.folder(SignetStorage.certificates) : SignetStorage.folder(SignetStorage.profiles)
+                let destination = destinationFolder.appendingPathComponent(name)
+                let access = source.startAccessingSecurityScopedResource()
+                defer { if access { source.stopAccessingSecurityScopedResource() } }
                 if FileManager.default.fileExists(atPath: destination.path) {
                     try FileManager.default.removeItem(at: destination)
                 }
