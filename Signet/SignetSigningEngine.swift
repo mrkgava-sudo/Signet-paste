@@ -34,7 +34,9 @@ enum SignetSigningEngine {
         password: String,
         profileData: Data,
         bundleIdentifier: String,
-        outputURL: URL
+        outputURL: URL,
+        tweakURLs: [URL] = [],
+        weakTweaks: Bool = false
     ) throws {
         let profile = try RorkSigner.decodeProvisioningProfile(profileData)
         guard !profile.isExpired() else {
@@ -63,6 +65,7 @@ enum SignetSigningEngine {
             options: AppSigningOptions(
                 bundleIdentifier: bundleIdentifier,
                 rootProvisioningProfile: profileData,
+                dylibInjections: tweakURLs.map { BundleDylibInjection(sourceURL: $0, installName: "@executable_path/\($0.lastPathComponent)", weak: weakTweaks) },
                 codeDirectoryHashingMode: .compatible
             )
         )
@@ -79,6 +82,9 @@ struct SignerScreen: View {
     @State private var showIPA = false
     @State private var showP12 = false
     @State private var showProfile = false
+    @State private var showTweaks = false
+    @State private var tweakURLs: [URL] = []
+    @State private var weakTweaks = false
     @State private var ipaURL: URL?
     @State private var p12URL: URL?
     @State private var profileURL: URL?
@@ -153,6 +159,32 @@ struct SignerScreen: View {
                         Text("Профиль").font(.system(size: 8, weight: .heavy, design: .monospaced)).foregroundStyle(SignetStyle.muted)
                     }
                     signingFileCard(title: "Provisioning profile", subtitle: profileURL?.lastPathComponent ?? "Выбери .mobileprovision", icon: "doc.badge.gearshape", ready: profileURL != nil) { showProfile = true }
+                    VStack(alignment: .leading, spacing: 8) {
+                        sectionLabel("TWEAK INJECTION")
+                        Button { showTweaks = true } label: {
+                            HStack {
+                                Image(systemName: "puzzlepiece.extension.fill").foregroundStyle(SignetStyle.pink)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text("Добавить .dylib твики").font(.system(size: 11.7, weight: .semibold)).foregroundStyle(SignetStyle.text)
+                                    Text(tweakURLs.isEmpty ? "Не выбраны · можно пропустить" : "Выбрано: \(tweakURLs.count)").font(.system(size: 10)).foregroundStyle(SignetStyle.muted)
+                                }
+                                Spacer()
+                                Image(systemName: "plus.circle").foregroundStyle(SignetStyle.purple)
+                            }.padding(12).background(SignetStyle.surface2).clipShape(RoundedRectangle(cornerRadius: 13))
+                        }.buttonStyle(.plain)
+                        ForEach(tweakURLs, id: \.standardizedFileURL) { tweak in
+                            HStack {
+                                Image(systemName: "shippingbox.fill").foregroundStyle(SignetStyle.pink)
+                                Text(tweak.lastPathComponent).font(.system(size: 10)).foregroundStyle(SignetStyle.text).lineLimit(1)
+                                Spacer()
+                                Button { tweakURLs.removeAll { $0 == tweak } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(SignetStyle.muted) }
+                            }
+                        }
+                        Toggle("Слабая загрузка (weak)", isOn: $weakTweaks)
+                            .font(.system(size: 10.5)).tint(SignetStyle.purple)
+                        Text("Твики будут добавлены в приложение и подписаны вместе с IPA. Совместимость и разрешения зависят от самого твика и целевого приложения.")
+                            .font(.system(size: 9.5)).foregroundStyle(SignetStyle.muted)
+                    }
                     VStack(alignment: .leading, spacing: 8) {
                         sectionLabel("Идентификатор приложения")
                         TextField("com.example.application", text: $bundleID)
@@ -260,6 +292,14 @@ struct SignerScreen: View {
                         status = "Профиль прочитан · Team ID: \(profile.teamIdentifier)"
                         error = false
                     }
+                }
+            }
+            SignetDocumentPicker(isPresented: $showTweaks, allowedContentTypes: [.item], allowsMultipleSelection: true) { urls in
+                for url in urls where url.pathExtension.lowercased() == "dylib" {
+                    if let local = copyIntoDocuments(url), !tweakURLs.contains(local) { tweakURLs.append(local) }
+                }
+                if urls.contains(where: { $0.pathExtension.lowercased() != "dylib" }) {
+                    status = "Пока поддерживаются отдельные .dylib файлы. .deb-пакеты требуют отдельной распаковки."
                 }
             }
         }
@@ -454,6 +494,8 @@ struct SignerScreen: View {
         status = "Проверяю сертификат, пароль и provisioning profile…"
         let passwordValue = password
         let bundleValue = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let selectedTweaks = tweakURLs
+        let weakMode = weakTweaks
         let outputFolder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Signed", isDirectory: true)
         let output = outputFolder.appendingPathComponent(ipaURL.deletingPathExtension().lastPathComponent + "-signed.ipa")
         Task.detached(priority: .userInitiated) {
@@ -467,7 +509,9 @@ struct SignerScreen: View {
                     password: passwordValue,
                     profileData: profile,
                     bundleIdentifier: bundleValue,
-                    outputURL: output
+                    outputURL: output,
+                    tweakURLs: selectedTweaks,
+                    weakTweaks: weakMode
                 )
                 DispatchQueue.main.async {
                     busy = false
