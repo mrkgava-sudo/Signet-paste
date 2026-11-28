@@ -114,8 +114,15 @@ enum SignetSigningEngine {
                 for component in components.dropLast() {
                     ancestor.appendPathComponent(String(component))
                     let ancestorAttributes = try? fileManager.attributesOfItem(atPath: ancestor.path)
-                    if (ancestorAttributes?[.type] as? FileAttributeType) == .typeSymbolicLink {
+                    let ancestorType = ancestorAttributes?[.type] as? FileAttributeType
+                    if ancestorType == .typeSymbolicLink {
                         throw RorkSignError.invalidArchive("Путь IPA проходит через символическую ссылку: \(rawPath)")
+                    }
+                    if ancestorType != .typeDirectory {
+                        if ancestorType != nil {
+                            try fileManager.removeItem(at: ancestor)
+                        }
+                        try fileManager.createDirectory(at: ancestor, withIntermediateDirectories: true)
                     }
                 }
                 let destination = components.reduce(root) {
