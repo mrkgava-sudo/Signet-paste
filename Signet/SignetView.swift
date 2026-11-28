@@ -40,6 +40,16 @@ extension View {
 }
 
 
+
+private struct SignetPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.975 : 1)
+            .opacity(configuration.isPressed ? 0.88 : 1)
+            .animation(.spring(response: 0.28, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
 struct SignetView: View {
     @State private var tab = 1
     @State private var navigationDirection: CGFloat = 1
@@ -60,8 +70,12 @@ struct SignetView: View {
                 }
                 .id(tab)
                 .transition(.asymmetric(
-                    insertion: .offset(x: navigationDirection * 34).combined(with: .opacity),
-                    removal: .offset(x: navigationDirection * -22).combined(with: .opacity)
+                    insertion: .offset(x: navigationDirection * 28)
+                        .combined(with: .opacity)
+                        .combined(with: .scale(scale: 0.985)),
+                    removal: .offset(x: navigationDirection * -18)
+                        .combined(with: .opacity)
+                        .combined(with: .scale(scale: 0.992))
                 ))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 bottomBar
@@ -111,7 +125,8 @@ struct SignetView: View {
         Button {
             guard tab != index else { return }
             navigationDirection = index > tab ? 1 : -1
-            withAnimation(.spring(response: 0.38, dampingFraction: 0.88)) {
+            let duration = navigationDirection < 0 ? 0.5 : 0.42
+            withAnimation(.timingCurve(0.22, 0.8, 0.2, 1, duration: duration)) {
                 tab = index
             }
         } label: {
@@ -122,7 +137,7 @@ struct SignetView: View {
             .foregroundStyle(tab == index ? SignetStyle.purple : SignetStyle.muted)
             .frame(maxWidth: .infinity).frame(height: 40)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SignetPressStyle())
     }
 }
 
@@ -220,7 +235,7 @@ struct Home: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16))
                     
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SignetPressStyle())
 
                 HStack(spacing: 10) {
                     metricCard("IPA FILES", value: "\(ipaCount)", icon: "square.stack.3d.up.fill", tint: SignetStyle.pink)
@@ -320,7 +335,7 @@ struct Home: View {
             .frame(maxWidth: .infinity, minHeight: 105, alignment: .leading).padding(13)
             .signetGlass(cornerRadius: 12)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(SignetPressStyle())
     }
 
     private func importIPA(_ source: URL) {
@@ -372,7 +387,7 @@ struct Certs: View {
                     Label("Импортировать файлы", systemImage: "plus")
                         .font(.system(size: 13.5, weight: .bold)).frame(maxWidth: .infinity).padding(17)
                         .foregroundStyle(.white).background(SignetStyle.purple).clipShape(RoundedRectangle(cornerRadius: 17))
-                }.buttonStyle(.plain)
+                }.buttonStyle(SignetPressStyle())
                 VStack(alignment: .leading, spacing: 13) {
                     HStack {
                         sectionLabel("МОИ ФАЙЛЫ")
@@ -415,7 +430,7 @@ struct Certs: View {
                                         Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(SignetStyle.muted)
                                     }
                                 }.padding(12).background(SignetStyle.surface2).clipShape(RoundedRectangle(cornerRadius: 12))
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(SignetPressStyle())
                             HStack(spacing: 7) {
                                 Image(systemName: isP12 ? (selectedP12 == name ? "checkmark.circle.fill" : "key.fill") : (selectedProfile == name ? "checkmark.circle.fill" : "doc.text"))
                                 Text(isP12 ? (P12PasswordVault.hasPassword(for: name) ? "Пароль сохранён" : "Требуется пароль") : (selectedProfile == name ? "Профиль выбран" : "Нажми, чтобы выбрать профиль"))
@@ -439,7 +454,7 @@ struct Certs: View {
                     .padding(17)
                     .background(SignetStyle.purple, in: RoundedRectangle(cornerRadius: 12))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(SignetPressStyle())
                 .disabled(selectedP12 == nil || selectedProfile == nil)
                 .opacity(selectedP12 == nil || selectedProfile == nil ? 0.45 : 1)
 
@@ -681,11 +696,11 @@ struct Sources: View {
                     Button { catalog.add(input); input = "" } label: {
                         Label("Добавить источник", systemImage: "plus").font(.system(size: 12.6, weight: .bold))
                             .frame(maxWidth: .infinity).padding(14).foregroundStyle(.white).background(signetGradient).clipShape(RoundedRectangle(cornerRadius: 14))
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(SignetPressStyle())
                     Button { Task { await catalog.loadAll() } } label: {
                         Label(catalog.isLoading ? "Загрузка…" : "Обновить каталоги", systemImage: "arrow.clockwise")
                             .font(.system(size: 11.7, weight: .semibold)).foregroundStyle(SignetStyle.text).frame(maxWidth: .infinity).padding(13).background(SignetStyle.surface2).clipShape(RoundedRectangle(cornerRadius: 14))
-                    }.disabled(catalog.isLoading).buttonStyle(.plain)
+                    }.disabled(catalog.isLoading).buttonStyle(SignetPressStyle())
                 }.padding(15).background(SignetStyle.surface).clipShape(RoundedRectangle(cornerRadius: 18))
                 Text(catalog.message).font(.system(size: 11)).foregroundStyle(SignetStyle.muted)
                 ForEach(catalog.sources, id: \.self) { source in
@@ -764,7 +779,7 @@ private func actionRow(_ title: String, _ subtitle: String, _ icon: String, colo
             Spacer()
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(SignetStyle.muted)
         }
-    }.buttonStyle(.plain)
+    }.buttonStyle(SignetPressStyle())
 }
 private func fileSize(_ url: URL) -> String {
     let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
