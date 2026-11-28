@@ -8,6 +8,15 @@ import RorkSign
 import ZIPFoundation
 
 
+private struct IPAEditOptions {
+    var removeAppPlugins = false
+    var removeWatchPlugins = false
+    var lowerMinimumIOS = false
+    var removeSupportedDevices = false
+    var removeURLSchemes = false
+    var enableFileAccess = false
+}
+
 enum SignetSigningEngine {
     static func validatePKCS12(_ data: Data, password: String) throws -> SigningIdentity {
         try SigningIdentity(pkcs12Data: data, password: password)
@@ -37,7 +46,8 @@ enum SignetSigningEngine {
         bundleIdentifier: String,
         outputURL: URL,
         tweakURLs: [URL] = [],
-        weakTweaks: Bool = false
+        weakTweaks: Bool = false,
+        editOptions: IPAEditOptions = IPAEditOptions()
     ) throws {
         let profile = try RorkSigner.decodeProvisioningProfile(profileData)
         guard !profile.isExpired() else {
@@ -59,7 +69,7 @@ enum SignetSigningEngine {
         if FileManager.default.fileExists(atPath: outputURL.path) {
             try FileManager.default.removeItem(at: outputURL)
         }
-        let normalizedIPA = try normalizeIPA(ipaURL)
+        let normalizedIPA = try normalizeIPA(ipaURL, options: editOptions)
         defer { try? FileManager.default.removeItem(at: normalizedIPA.deletingLastPathComponent()) }
 
         _ = try RorkSigner.signIPA(
@@ -85,7 +95,7 @@ enum SignetSigningEngine {
     /// work directory, then rebuild a clean IPA for the signing engine.
     /// Directory paths are collected before extraction so a conflicting ZIP
     /// record such as a file named META-INF cannot block META-INF/ contents.
-    private static func normalizeIPA(_ sourceURL: URL) throws -> URL {
+    private static func normalizeIPA(_ sourceURL: URL, options: IPAEditOptions) throws -> URL {
         let fileManager = FileManager.default
         let workspace = fileManager.temporaryDirectory
             .appendingPathComponent("SignetIPA-\(UUID().uuidString)", isDirectory: true)
@@ -167,6 +177,8 @@ enum SignetSigningEngine {
                 extractedFiles.insert(item.path)
             }
 
+            try applyEdits(to: root, options: options)
+
             guard let output = Archive(url: normalizedURL, accessMode: .create) else {
                 throw RorkSignError.invalidArchive("Не удалось создать нормализованный IPA.")
             }
@@ -196,6 +208,34 @@ enum SignetSigningEngine {
         }
     }
 
+    private static func applyEdits(to root: URL, options: IPAEditOptions) throws {
+        let fm = FileManager.default
+        let payload = root.appendingPathComponent("Payload", isDirectory: true)
+        guard let apps = try? fm.contentsOfDirectory(at: payload, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
+        for app in apps where app.pathExtension.lowercased() == "app" {
+            if options.removeAppPlugins {
+                let plugins = app.appendingPathComponent("PlugIns", isDirectory: true)
+                if fm.fileExists(atPath: plugins.path) { try fm.removeItem(at: plugins) }
+            }
+            if options.removeWatchPlugins {
+                let watch = app.appendingPathComponent("Watch", isDirectory: true)
+                if fm.fileExists(atPath: watch.path) { try fm.removeItem(at: watch) }
+            }
+            let plistURL = app.appendingPathComponent("Info.plist")
+            guard let plistData = try? Data(contentsOf: plistURL),
+                  var plist = (try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil)) as? [String: Any] else { continue }
+            if options.lowerMinimumIOS { plist["MinimumOSVersion"] = "10.0" }
+            if options.removeSupportedDevices { plist.removeValue(forKey: "UISupportedDevices") }
+            if options.removeURLSchemes { plist.removeValue(forKey: "CFBundleURLTypes") }
+            if options.enableFileAccess {
+                plist["UIFileSharingEnabled"] = true
+                plist["LSSupportsOpeningDocumentsInPlace"] = true
+            }
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
+            try data.write(to: plistURL, options: .atomic)
+        }
+    }
+
 }
 
 
@@ -206,6 +246,12 @@ struct SignerScreen: View {
     @State private var showTweaks = false
     @State private var tweakURLs: [URL] = []
     @State private var weakTweaks = false
+    @State private var removeAppPlugins = false
+    @State private var removeWatchPlugins = false
+    @State private var lowerMinimumIOS = false
+    @State private var removeSupportedDevices = false
+    @State private var removeURLSchemes = false
+    @State private var enableFileAccess = false
     @State private var ipaURL: URL?
     @State private var p12URL: URL?
     @State private var profileURL: URL?
@@ -308,6 +354,18 @@ struct SignerScreen: View {
                         Text("Твики будут добавлены в приложение и подписаны вместе с IPA. Совместимость и разрешения зависят от самого твика и целевого приложения.")
                             .font(.system(size: 9.5)).foregroundStyle(SignetStyle.muted)
                     }
+                    VStack(alignment: .leading, spacing: 10) {
+                        sectionLabel("Модификации IPA")
+                        Toggle("Удалить все плагины приложения", isOn: $removeAppPlugins)
+                        Toggle("Удалить плагины для часов", isOn: $removeWatchPlugins)
+                        Toggle("Понизить требуемую версию iOS до 10.0", isOn: $lowerMinimumIOS)
+                        Toggle("Удалить UISupportedDevices", isOn: $removeSupportedDevices)
+                        Toggle("Удалить URL-схемы", isOn: $removeURLSchemes)
+                        Toggle("Включить доступ к файлам", isOn: $enableFileAccess)
+                    }
+                    .font(.system(size: 10.5))
+                    .tint(SignetStyle.purple)
+
                     VStack(alignment: .leading, spacing: 8) {
                         sectionLabel("Идентификатор приложения")
                         TextField("com.example.application", text: $bundleID)
@@ -633,6 +691,7 @@ struct SignerScreen: View {
         let requestedBundleValue = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedTweaks = tweakURLs
         let weakMode = weakTweaks
+        let editOptions = IPAEditOptions(removeAppPlugins: removeAppPlugins, removeWatchPlugins: removeWatchPlugins, lowerMinimumIOS: lowerMinimumIOS, removeSupportedDevices: removeSupportedDevices, removeURLSchemes: removeURLSchemes, enableFileAccess: enableFileAccess)
         let outputFolder = SignetStorage.folder(SignetStorage.signedApps)
         let output = outputFolder.appendingPathComponent(ipaURL.deletingPathExtension().lastPathComponent + "-signed.ipa")
         Task.detached(priority: .userInitiated) {
@@ -670,7 +729,8 @@ struct SignerScreen: View {
                     bundleIdentifier: finalBundleValue,
                     outputURL: output,
                     tweakURLs: selectedTweaks,
-                    weakTweaks: weakMode
+                    weakTweaks: weakMode,
+                    editOptions: editOptions
                 )
                 DispatchQueue.main.async {
                     signingProgress = 1
