@@ -15,7 +15,7 @@ permissions:
 jobs:
   build:
     name: Build standalone Signet
-    runs-on: macos-latest
+    runs-on: macos-14
     timeout-minutes: 45
     steps:
       - name: Checkout Signet
