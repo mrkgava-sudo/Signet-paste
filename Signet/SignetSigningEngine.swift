@@ -621,6 +621,15 @@ struct SignerScreen: View {
                             }
                             .buttonStyle(.plain)
                         }
+                    } else if !signingLogs.isEmpty {
+                        Button {
+                            showSigningLogs = true
+                        } label: {
+                            Label("Открыть журнал подписи", systemImage: "doc.text.magnifyingglass")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(SignetStyle.purple)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .padding(12).signetGlass(cornerRadius: 15)
