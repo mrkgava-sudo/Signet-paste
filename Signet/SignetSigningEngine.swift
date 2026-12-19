@@ -80,7 +80,7 @@ enum SignetSigningEngine {
             throw RorkSignError.invalidArchive("В IPA не найден Payload/*.app/Info.plist.")
         }
         let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("SignetInspect-\\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("SignetInspect-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let plistURL = folder.appendingPathComponent("Info.plist")
@@ -268,7 +268,7 @@ enum SignetSigningEngine {
                 try input.extract(entries[item.index], to: destination)
                 extractedFiles.insert(item.path)
                 extractionIndex += 1
-                progress?(0.05 + 0.55 * Double(extractionIndex) / Double(extractionCount), "Распаковка IPA: \\(extractionIndex) из \\(extractionCount) файлов")
+                progress?(0.05 + 0.55 * Double(extractionIndex) / Double(extractionCount), "Распаковка IPA: \(extractionIndex) из \(extractionCount) файлов")
             }
 
             progress?(0.62, "Применяю параметры подготовки IPA…")
@@ -297,7 +297,7 @@ enum SignetSigningEngine {
                     compressionMethod: .deflate
                 )
                 packedFiles += 1
-                progress?(0.65 + 0.35 * min(Double(packedFiles) / Double(max(extractionCount, 1)), 1), "Собираю IPA: \\(packedFiles) файлов")
+                progress?(0.65 + 0.35 * min(Double(packedFiles) / Double(max(extractionCount, 1)), 1), "Собираю IPA: \(packedFiles) файлов")
             }
             return normalizedURL
         } catch {
@@ -604,17 +604,17 @@ struct SignerScreen: View {
                 do {
                     let app = try SignetSigningEngine.inspectIPA(at: localURL)
                     bundleID = app.bundleIdentifier
-                    status = "IPA прочитан: \\(app.displayName) · \\(app.bundleIdentifier) · v\\(app.version)"
+                    status = "IPA прочитан: \(app.displayName) · \(app.bundleIdentifier) · v\(app.version)"
                     error = false
                     if let profileURL,
                        let profileData = try? Data(contentsOf: profileURL),
                        let profile = try? RorkSigner.decodeProvisioningProfile(profileData),
                        !profile.supportsBundleIdentifier(app.bundleIdentifier) {
-                        status = "Bundle ID IPA не разрешён выбранным профилем. Нужен профиль для \\(app.bundleIdentifier)."
+                        status = "Bundle ID IPA не разрешён выбранным профилем. Нужен профиль для \(app.bundleIdentifier)."
                         error = true
                     }
                 } catch {
-                    status = "Не удалось прочитать IPA: \\(error.localizedDescription)"
+                    status = "Не удалось прочитать IPA: \(error.localizedDescription)"
                     self.error = true
                 }
             }
@@ -628,7 +628,7 @@ struct SignerScreen: View {
                         if let authorized = profile.explicitAuthorizedBundleIdentifier { bundleID = authorized }
                         profileAudit = try? MobileProvisionAudit.read(profile)
 
-                        status = "Профиль прочитан · Team ID: \\(profile.teamIdentifier) · Entitlements проверены"
+                        status = "Профиль прочитан · Team ID: \(profile.teamIdentifier) · Entitlements проверены"
                         error = false
                     }
                 }
