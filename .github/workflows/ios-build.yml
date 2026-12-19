@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# Keep only the newest build for this branch so repeated commits do not
+# leave several expensive Xcode builds competing for macOS runners.
+concurrency:
+  group: signet-ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build standalone Signet
