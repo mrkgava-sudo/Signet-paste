@@ -365,9 +365,11 @@ struct Sources: View {
 }
 
 // MARK: - Certificate and provisioning management
+private enum CertAssetKind { case p12, profile }
+
 struct Certs: View {
-    @State private var showP12Picker = false
-    @State private var showProfilePicker = false
+    @State private var showDocumentPicker = false
+    @State private var assetKind: CertAssetKind = .p12
     @State private var p12URL: URL?
     @State private var profileURL: URL?
     @State private var password = ""
@@ -391,7 +393,10 @@ struct Certs: View {
                 VStack(alignment: .leading, spacing: 11) {
                     Text("P12 · ПРИВАТНЫЙ КЛЮЧ")
                         .font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(1).foregroundStyle(SignetStyle.muted)
-                    Button { showP12Picker = true } label: {
+                    Button {
+                        assetKind = .p12
+                        showDocumentPicker = true
+                    } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "key.horizontal.fill").foregroundStyle(SignetStyle.purple)
                             VStack(alignment: .leading, spacing: 3) {
@@ -442,7 +447,10 @@ struct Certs: View {
                 VStack(alignment: .leading, spacing: 11) {
                     Text("MOBILEPROVISION · ENTITLEMENTS")
                         .font(.system(size: 9, weight: .bold, design: .monospaced)).tracking(1).foregroundStyle(SignetStyle.muted)
-                    Button { showProfilePicker = true } label: {
+                    Button {
+                        assetKind = .profile
+                        showDocumentPicker = true
+                    } label: {
                         HStack(spacing: 10) {
                             Image(systemName: "doc.badge.gearshape").foregroundStyle(SignetStyle.purple)
                             VStack(alignment: .leading, spacing: 3) {
@@ -486,68 +494,54 @@ struct Certs: View {
         }
         .background(SignetStyle.background)
         .fileImporter(
-            isPresented: $showP12Picker,
+            isPresented: $showDocumentPicker,
             allowedContentTypes: [.data],
             allowsMultipleSelection: false
         ) { result in
             switch result {
             case .success(let urls):
                 guard let url = urls.first else {
-                    status = "Файл P12 не выбран."
+                    status = "Файл не выбран."
                     statusIsError = true
                     return
                 }
-                let importedURL = copyAsset(url, folder: SignetStorage.certificates)
-                p12URL = importedURL
-                if importedURL != nil {
+                switch assetKind {
+                case .p12:
+                    guard let importedURL = copyAsset(url, folder: SignetStorage.certificates) else {
+                        status = "Не удалось скопировать P12. Проверь доступ к файлу."
+                        statusIsError = true
+                        return
+                    }
+                    p12URL = importedURL
                     certificateName = ""
                     password = ""
                     status = "P12 импортирован. Введи пароль и проверь сертификат."
                     statusIsError = false
-                } else {
-                    status = "Не удалось скопировать P12. Проверь доступ к файлу."
-                    statusIsError = true
-                }
-            case .failure(let error):
-                status = "Ошибка выбора P12: \(error.localizedDescription)"
-                statusIsError = true
-            }
-        }
-        .fileImporter(
-            isPresented: $showProfilePicker,
-            allowedContentTypes: [.data],
-            allowsMultipleSelection: false
-        ) { result in
-            switch result {
-            case .success(let urls):
-                guard let url = urls.first else {
-                    status = "Provisioning profile не выбран."
-                    statusIsError = true
-                    return
-                }
-                profileURL = copyAsset(url, folder: SignetStorage.profiles)
-                guard let profileURL,
-                      let data = try? Data(contentsOf: profileURL) else {
-                    status = "Не удалось импортировать provisioning profile."
-                    statusIsError = true
-                    return
-                }
-                do {
-                    let profile = try RorkSigner.decodeProvisioningProfile(data)
-                    guard !profile.isExpired() else {
-                        throw RorkSignError.invalidProvisioningProfile("Срок действия provisioning profile истёк.")
+                case .profile:
+                    guard let importedURL = copyAsset(url, folder: SignetStorage.profiles),
+                          let data = try? Data(contentsOf: importedURL) else {
+                        status = "Не удалось импортировать provisioning profile."
+                        statusIsError = true
+                        return
                     }
-                    profileAudit = try MobileProvisionAudit.read(profile)
-                    UserDefaults.standard.set(profileURL.lastPathComponent, forKey: "signet.activeProfile")
-                    status = "Профиль сохранён. Team ID: \(profile.teamIdentifier)."
-                    statusIsError = false
-                    validatePairIfPossible()
-                } catch {
-                    status = error.localizedDescription
-                    statusIsError = true
+                    profileURL = importedURL
+                    do {
+                        let profile = try RorkSigner.decodeProvisioningProfile(data)
+                        guard !profile.isExpired() else {
+                            throw RorkSignError.invalidProvisioningProfile("Срок действия provisioning profile истёк.")
+                        }
+                        profileAudit = try MobileProvisionAudit.read(profile)
+                        UserDefaults.standard.set(importedURL.lastPathComponent, forKey: "signet.activeProfile")
+                        status = "Профиль сохранён. Team ID: \(profile.teamIdentifier)."
+                        statusIsError = false
+                        validatePairIfPossible()
+                    } catch {
+                        status = error.localizedDescription
+                        statusIsError = true
+                    }
                 }
             case .failure(let error):
-                status = "Ошибка выбора профиля: \(error.localizedDescription)"
+                status = "Ошибка выбора файла: \(error.localizedDescription)"
                 statusIsError = true
             }
         }
