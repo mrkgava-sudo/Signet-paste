@@ -336,6 +336,7 @@ struct SignerScreen: View {
     @State private var ipaURL: URL?
     @State private var p12URL: URL?
     @State private var profileURL: URL?
+    @State private var profileAudit: MobileProvisionAudit?
     @State private var password = ""
     @State private var showPassword = false
     @State private var bundleID = ""
@@ -408,7 +409,25 @@ struct SignerScreen: View {
                         Spacer()
                         Text("Профиль").font(.system(size: 8, weight: .heavy, design: .monospaced)).foregroundStyle(SignetStyle.muted)
                     }
-                    signingFileCard(title: "Provisioning profile", subtitle: profileURL?.lastPathComponent ?? "Выбери .mobileprovision", icon: "doc.badge.gearshape", ready: profileURL != nil) { showProfile = true }
+                    signingFileCard(title: "Provisioning profile", subtitle: profileURL?.lastPathComponent ?? "Выбери .mobileprovision", icon: "doc.badge.gearshape", ready: profileURL != nil)
+                    if let audit = profileAudit {
+                        VStack(alignment: .leading, spacing: 10) {
+                            sectionLabel("ПРОВЕРКА MOBILEPROVISION")
+                            auditRow("Team ID", value: audit.teamID, ok: true)
+                            auditRow("App ID", value: audit.appIdentifier, ok: !audit.appIdentifier.isEmpty)
+                            auditRow("Срок действия", value: audit.expiresAt.map { DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .none) } ?? "Не указан", ok: !audit.isExpired)
+                            auditRow("Debug entitlement", value: audit.allowsGetTask ? "Разрешён" : "Не разрешён", ok: true)
+                            auditRow("Keychain groups", value: audit.keychainGroups.isEmpty ? "Нет" : "\(audit.keychainGroups.count) групп", ok: true)
+                            auditRow("iCloud Containers", value: audit.iCloudContainers.isEmpty ? "Нет доступа" : audit.iCloudContainers.joined(separator: ", "), ok: !audit.iCloudContainers.isEmpty)
+                            auditRow("Ubiquity Containers", value: audit.ubiquityContainers.isEmpty ? "Нет доступа" : audit.ubiquityContainers.joined(separator: ", "), ok: !audit.ubiquityContainers.isEmpty)
+                            auditRow("iCloud Services", value: audit.iCloudServices.isEmpty ? "Не заявлены" : audit.iCloudServices.joined(separator: ", "), ok: !audit.iCloudServices.isEmpty)
+                            auditRow("iCloud Key-Value Store", value: audit.hasICloudKeyValueStore ? "Доступ заявлен" : "Нет доступа", ok: audit.hasICloudKeyValueStore)
+                            Text(audit.hasAnyICloudAccess ? "Профиль содержит iCloud entitlements. Реальная работа сервиса также зависит от App ID и настроек Apple Developer." : "В профиле не найдены iCloud entitlements. Signet не может добавить права, которых нет в профиле.")
+                                .font(.system(size: 9.5)).foregroundStyle(SignetStyle.muted)
+                        }
+                        .padding(12)
+                        .background(SignetStyle.surface2, in: RoundedRectangle(cornerRadius: 13))
+                    } { showProfile = true }
                     VStack(alignment: .leading, spacing: 8) {
                         sectionLabel("TWEAK INJECTION")
                         Button { showTweaks = true } label: {
@@ -579,7 +598,9 @@ struct SignerScreen: View {
                     profileURL = copyIntoSignetFolder(url, subfolder: SignetStorage.profiles)
                     if let localURL = profileURL, let data = try? Data(contentsOf: localURL), let profile = try? RorkSigner.decodeProvisioningProfile(data) {
                         if let authorized = profile.explicitAuthorizedBundleIdentifier { bundleID = authorized }
-                        status = "Профиль прочитан · Team ID: \(profile.teamIdentifier)"
+                        profileAudit = try? MobileProvisionAudit.read(profile)
+
+                        status = "Профиль прочитан · Team ID: \\(profile.teamIdentifier) · Entitlements проверены"
                         error = false
                     }
                 }
@@ -594,6 +615,18 @@ struct SignerScreen: View {
             }
         }
         .onAppear(perform: loadSavedSigningAssets)
+    }
+
+    private func auditRow(_ title: String, value: String, ok: Bool) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: ok ? "checkmark.circle.fill" : "minus.circle")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(ok ? SignetStyle.green : SignetStyle.amber)
+            Text(title).font(.system(size: 10, weight: .medium)).foregroundStyle(SignetStyle.muted)
+            Spacer(minLength: 8)
+            Text(value).font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(SignetStyle.text).multilineTextAlignment(.trailing).textSelection(.enabled)
+        }
     }
 
     private func startDirectInstall() async {
