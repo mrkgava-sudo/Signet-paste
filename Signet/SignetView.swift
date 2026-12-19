@@ -485,15 +485,46 @@ struct Certs: View {
             .padding(17)
         }
         .background(SignetStyle.background)
-        .background {
-            SignetDocumentPicker(isPresented: $showP12Picker, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
-                guard let url = urls.first else { return }
-                p12URL = copyAsset(url, folder: SignetStorage.certificates)
-                status = p12URL == nil ? "Не удалось импортировать P12." : "P12 импортирован. Введи пароль и проверь сертификат."
-                statusIsError = p12URL == nil
+        .fileImporter(
+            isPresented: $showP12Picker,
+            allowedContentTypes: [.data],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else {
+                    status = "Файл P12 не выбран."
+                    statusIsError = true
+                    return
+                }
+                let importedURL = copyAsset(url, folder: SignetStorage.certificates)
+                p12URL = importedURL
+                if importedURL != nil {
+                    certificateName = ""
+                    password = ""
+                    status = "P12 импортирован. Введи пароль и проверь сертификат."
+                    statusIsError = false
+                } else {
+                    status = "Не удалось скопировать P12. Проверь доступ к файлу."
+                    statusIsError = true
+                }
+            case .failure(let error):
+                status = "Ошибка выбора P12: \(error.localizedDescription)"
+                statusIsError = true
             }
-            SignetDocumentPicker(isPresented: $showProfilePicker, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
-                guard let url = urls.first else { return }
+        }
+        .fileImporter(
+            isPresented: $showProfilePicker,
+            allowedContentTypes: [.data],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else {
+                    status = "Provisioning profile не выбран."
+                    statusIsError = true
+                    return
+                }
                 profileURL = copyAsset(url, folder: SignetStorage.profiles)
                 guard let profileURL,
                       let data = try? Data(contentsOf: profileURL) else {
@@ -515,6 +546,9 @@ struct Certs: View {
                     status = error.localizedDescription
                     statusIsError = true
                 }
+            case .failure(let error):
+                status = "Ошибка выбора профиля: \(error.localizedDescription)"
+                statusIsError = true
             }
         }
         .onAppear(perform: loadSavedAssets)
