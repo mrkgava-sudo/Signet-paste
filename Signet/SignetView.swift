@@ -338,7 +338,7 @@ struct Sources: View {
                                     .background(SignetStyle.purple.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(app.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(SignetStyle.text)
-                                    Text("v\(app.version) · \(app.bundleIdentifierOrID)")
+                                    Text("v\(app.version) · \(app.id)")
                                         .font(.system(size: 9, design: .monospaced)).foregroundStyle(SignetStyle.muted).lineLimit(1)
                                     if !app.description.isEmpty {
                                         Text(app.description).font(.system(size: 9)).foregroundStyle(SignetStyle.muted).lineLimit(2)
