@@ -128,7 +128,8 @@ enum SignetSigningEngine {
         outputURL: URL,
         tweakURLs: [URL] = [],
         weakTweaks: Bool = false,
-        editOptions: IPAEditOptions = IPAEditOptions()
+        editOptions: IPAEditOptions = IPAEditOptions(),
+        progress: ((Double, String) -> Void)? = nil
     ) throws {
         let profile = try RorkSigner.decodeProvisioningProfile(profileData)
         guard !profile.isExpired() else {
@@ -150,9 +151,14 @@ enum SignetSigningEngine {
         if FileManager.default.fileExists(atPath: outputURL.path) {
             try FileManager.default.removeItem(at: outputURL)
         }
-        let normalizedIPA = try normalizeIPA(ipaURL, options: editOptions)
+        progress?(0.02, "Проверка сертификата и provisioning profile…")
+        let normalizedIPA = try normalizeIPA(ipaURL, options: editOptions) { fraction, stage in
+            progress?(0.02 + fraction * 0.58, stage)
+        }
+        progress?(0.62, "IPA подготовлена. Запускаю криптографическую подпись…")
         defer { try? FileManager.default.removeItem(at: normalizedIPA.deletingLastPathComponent()) }
 
+        progress?(0.65, "Движок RorkSign подписывает приложение. Это может занять время…")
         _ = try RorkSigner.signIPA(
             at: normalizedIPA,
             outputURL: outputURL,
@@ -164,6 +170,7 @@ enum SignetSigningEngine {
                 codeDirectoryHashingMode: .compatible
             )
         )
+        progress?(0.96, "Проверяю созданный IPA…")
         let outputValues = try outputURL.resourceValues(forKeys: [.fileSizeKey])
         guard FileManager.default.fileExists(atPath: outputURL.path),
               let outputSize = outputValues.fileSize, outputSize > 0 else {
@@ -176,7 +183,7 @@ enum SignetSigningEngine {
     /// work directory, then rebuild a clean IPA for the signing engine.
     /// Directory paths are collected before extraction so a conflicting ZIP
     /// record such as a file named META-INF cannot block META-INF/ contents.
-    private static func normalizeIPA(_ sourceURL: URL, options: IPAEditOptions) throws -> URL {
+    private static func normalizeIPA(_ sourceURL: URL, options: IPAEditOptions, progress: ((Double, String) -> Void)? = nil) throws -> URL {
         let fileManager = FileManager.default
         let workspace = fileManager.temporaryDirectory
             .appendingPathComponent("SignetIPA-\(UUID().uuidString)", isDirectory: true)
@@ -190,6 +197,7 @@ enum SignetSigningEngine {
             }
 
             let entries = Array(input)
+            progress?(0.02, "Анализирую структуру IPA…")
             var directoryPaths = Set<String>()
             var validatedPaths: [(index: Int, path: String, components: [String])] = []
             for (entryIndex, entry) in entries.enumerated() {
@@ -233,6 +241,9 @@ enum SignetSigningEngine {
             }
 
             var extractedFiles = Set<String>()
+            let filesToExtract = validatedPaths.filter { entries[$0.index].type != .directory && !directoryPaths.contains($0.path) }
+            let extractionCount = max(filesToExtract.count, 1)
+            var extractionIndex = 0
             for item in validatedPaths where entries[item.index].type != .directory {
                 // A directory wins if the same ZIP path is also recorded as a
                 // file (for example META-INF plus META-INF/manifest).
@@ -256,8 +267,11 @@ enum SignetSigningEngine {
                 }
                 try input.extract(entries[item.index], to: destination)
                 extractedFiles.insert(item.path)
+                extractionIndex += 1
+                progress?(0.05 + 0.55 * Double(extractionIndex) / Double(extractionCount), "Распаковка IPA: \\(extractionIndex) из \\(extractionCount) файлов")
             }
 
+            progress?(0.62, "Применяю параметры подготовки IPA…")
             try applyEdits(to: root, options: options)
 
             guard let output = Archive(url: normalizedURL, accessMode: .create) else {
@@ -271,6 +285,7 @@ enum SignetSigningEngine {
                 throw RorkSignError.invalidArchive("Не удалось прочитать распакованный IPA.")
             }
 
+            var packedFiles = 0
             for case let fileURL as URL in enumerator {
                 let values = try fileURL.resourceValues(forKeys: [.isDirectoryKey])
                 if values.isDirectory == true { continue }
@@ -281,6 +296,8 @@ enum SignetSigningEngine {
                     fileURL: fileURL,
                     compressionMethod: .deflate
                 )
+                packedFiles += 1
+                progress?(0.65 + 0.35 * min(Double(packedFiles) / Double(max(extractionCount, 1)), 1), "Собираю IPA: \\(packedFiles) файлов")
             }
             return normalizedURL
         } catch {
@@ -342,6 +359,8 @@ struct SignerScreen: View {
     @State private var bundleID = ""
     @State private var signedBundleID: String?
     @State private var signingProgress = 0.0
+    @State private var signingStageIndeterminate = false
+    @State private var signingStage = "Подготовка…"
     @State private var busy = false
     @State private var status = "Добавь IPA, сертификат и профиль, чтобы начать."
     @State private var error = false
@@ -507,7 +526,11 @@ struct SignerScreen: View {
                     Text(status).font(.system(size: 10.8)).foregroundStyle(SignetStyle.text)
                     if busy {
                         VStack(alignment: .trailing, spacing: 5) {
-                            ProgressView(value: signingProgress)
+                            if signingStageIndeterminate {
+                                ProgressView().tint(SignetStyle.purple)
+                            } else {
+                                ProgressView(value: signingProgress).tint(SignetStyle.purple)
+                            }
                                 .tint(SignetStyle.purple)
                                 .progressViewStyle(.linear)
                             Text("\(Int(signingProgress * 100))%")
@@ -819,7 +842,9 @@ struct SignerScreen: View {
         error = false
         outputURL = nil
         signedBundleID = nil
-        signingProgress = 0.03
+        signingProgress = 0.01
+        signingStageIndeterminate = false
+        signingStage = "Проверка входных данных"
         status = "Проверяю сертификат, пароль и provisioning profile…"
         let passwordValue = password
         let requestedBundleValue = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -847,13 +872,10 @@ struct SignerScreen: View {
                     finalBundleValue = requestedBundleValue
                 }
                 DispatchQueue.main.async {
-                    signingProgress = 0.12
+                    signingProgress = 0.02
+                    signingStage = "Подготовка IPA"
                     status = "Подготавливаю IPA и уникальный Bundle ID…"
                     signedBundleID = finalBundleValue
-                }
-                DispatchQueue.main.async {
-                    signingProgress = 0.25
-                    status = "Подписываю приложение…"
                 }
                 try SignetSigningEngine.sign(
                     ipaURL: ipaURL,
@@ -864,10 +886,20 @@ struct SignerScreen: View {
                     outputURL: output,
                     tweakURLs: selectedTweaks,
                     weakTweaks: weakMode,
-                    editOptions: editOptions
+                    editOptions: editOptions,
+                    progress: { fraction, stage in
+                        DispatchQueue.main.async {
+                            signingProgress = fraction
+                            signingStage = stage
+                            signingStageIndeterminate = stage.contains("криптографическую подпись") || stage.contains("подписывает приложение")
+                            status = stage
+                        }
+                    }
                 )
                 DispatchQueue.main.async {
                     signingProgress = 1
+                    signingStageIndeterminate = false
+                    signingStage = "Готово"
                     busy = false
                     outputURL = output
                     status = "Подпись завершена. IPA готова к локальной OTA-установке. Bundle ID: \(finalBundleValue)"
@@ -877,6 +909,8 @@ struct SignerScreen: View {
                 DispatchQueue.main.async {
                     busy = false
                     signingProgress = 0
+                    signingStageIndeterminate = false
+                    signingStage = "Ошибка"
                     status = error.localizedDescription
                     self.error = true
                 }
