@@ -139,7 +139,7 @@ enum SignetSigningEngine {
         weakTweaks: Bool = false,
         editOptions: IPAEditOptions = IPAEditOptions(),
         progress: ((Double, String) -> Void)? = nil
-    ) throws {
+    ) throws -> IPAArchiveSigningReport {
         let profile = try RorkSigner.decodeProvisioningProfile(profileData)
         guard !profile.isExpired() else {
             throw RorkSignError.invalidProvisioningProfile("Срок действия provisioning profile истёк.")
@@ -195,11 +195,13 @@ enum SignetSigningEngine {
                 diagnostics: SigningDiagnostics(eventHandler: { level, message in
                     let prefix = level == .info ? "INFO" : "DEBUG"
                     progress?(0.65, "Подпись: \(message)")
-                    NotificationCenter.default.post(
-                        name: .signetSigningLog,
-                        object: nil,
-                        userInfo: ["line": "[\(prefix)] \(message)"]
-                    )
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(
+                            name: .signetSigningLog,
+                            object: nil,
+                            userInfo: ["line": "[\(prefix)] \(message)"]
+                        )
+                    }
                 })
             )
         )
@@ -1016,11 +1018,11 @@ private struct SigningLogSheet: View {
             .navigationTitle("Журнал подписи")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Готово") { dismiss() }
                         .foregroundStyle(SignetStyle.purple)
                 }
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .navigationBarLeading) {
                     ShareLink(item: logs.joined(separator: "\n")) {
                         Image(systemName: "square.and.arrow.up")
                             .foregroundStyle(SignetStyle.purple)
