@@ -469,7 +469,7 @@ struct SignerScreen: View {
                         Spacer()
                         Text("Профиль").font(.system(size: 8, weight: .heavy, design: .monospaced)).foregroundStyle(SignetStyle.muted)
                     }
-                    signingFileCard(title: "Provisioning profile", subtitle: profileURL?.lastPathComponent ?? "Выбери .mobileprovision", icon: "doc.badge.gearshape", ready: profileURL != nil)
+                    signingFileCard(title: "Provisioning profile", subtitle: profileURL?.lastPathComponent ?? "Выбери .mobileprovision", icon: "doc.badge.gearshape", ready: profileURL != nil) { showProfile = true }
                     if let audit = profileAudit {
                         VStack(alignment: .leading, spacing: 10) {
                             sectionLabel("ПРОВЕРКА MOBILEPROVISION")
@@ -487,7 +487,7 @@ struct SignerScreen: View {
                         }
                         .padding(12)
                         .background(SignetStyle.surface2, in: RoundedRectangle(cornerRadius: 13))
-                    } { showProfile = true }
+                    }
                     VStack(alignment: .leading, spacing: 8) {
                         sectionLabel("TWEAK INJECTION")
                         Button { showTweaks = true } label: {
