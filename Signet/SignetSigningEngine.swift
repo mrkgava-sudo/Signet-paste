@@ -721,6 +721,7 @@ struct SignerScreen: View {
                let profile = try? RorkSigner.decodeProvisioningProfile(data),
                !profile.isExpired() {
                 profileURL = url
+                profileAudit = try? MobileProvisionAudit.read(profile)
                 if let authorized = profile.explicitAuthorizedBundleIdentifier {
                     bundleID = authorized
                 }
