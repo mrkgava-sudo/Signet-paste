@@ -17,7 +17,46 @@ struct IPAEditOptions {
     var enableFileAccess = false
 }
 
+struct IPAApplicationInfo {
+    let bundleIdentifier: String
+    let displayName: String
+    let version: String
+}
+
 enum SignetSigningEngine {
+    static func inspectIPA(at url: URL) throws -> IPAApplicationInfo {
+        guard let archive = Archive(url: url, accessMode: .read) else {
+            throw RorkSignError.invalidArchive("Не удалось открыть IPA как ZIP-архив.")
+        }
+        guard let entry = archive.first(where: { item in
+            let parts = item.path.split(separator: "/")
+            return parts.count == 3 &&
+                parts[0] == "Payload" &&
+                parts[1].hasSuffix(".app") &&
+                parts[2] == "Info.plist"
+        }) else {
+            throw RorkSignError.invalidArchive("В IPA не найден Payload/*.app/Info.plist.")
+        }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SignetInspect-\\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let plistURL = folder.appendingPathComponent("Info.plist")
+        _ = try archive.extract(entry, to: plistURL)
+        let data = try Data(contentsOf: plistURL)
+        guard let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+              let identifier = plist["CFBundleIdentifier"] as? String,
+              !identifier.isEmpty else {
+            throw RorkSignError.invalidArchive("В Info.plist отсутствует CFBundleIdentifier.")
+        }
+        let name = (plist["CFBundleDisplayName"] as? String)
+            ?? (plist["CFBundleName"] as? String)
+            ?? entry.path.split(separator: "/").dropLast().last.map(String.init)
+            ?? "Приложение"
+        let version = (plist["CFBundleShortVersionString"] as? String) ?? "—"
+        return IPAApplicationInfo(bundleIdentifier: identifier, displayName: name, version: version)
+    }
+
     static func validatePKCS12(_ data: Data, password: String) throws -> SigningIdentity {
         try SigningIdentity(pkcs12Data: data, password: password)
     }
@@ -469,7 +508,26 @@ struct SignerScreen: View {
         }
         .background {
             SignetDocumentPicker(isPresented: $showIPA, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
-                if let url = urls.first { ipaURL = copyIntoSignetFolder(url, subfolder: SignetStorage.unsignedApps); outputURL = nil }
+                guard let url = urls.first,
+                      let localURL = copyIntoSignetFolder(url, subfolder: SignetStorage.unsignedApps) else { return }
+                ipaURL = localURL
+                outputURL = nil
+                do {
+                    let app = try SignetSigningEngine.inspectIPA(at: localURL)
+                    bundleID = app.bundleIdentifier
+                    status = "IPA прочитан: \\(app.displayName) · \\(app.bundleIdentifier) · v\\(app.version)"
+                    error = false
+                    if let profileURL,
+                       let profileData = try? Data(contentsOf: profileURL),
+                       let profile = try? RorkSigner.decodeProvisioningProfile(profileData),
+                       !profile.supportsBundleIdentifier(app.bundleIdentifier) {
+                        status = "Bundle ID IPA не разрешён выбранным профилем. Нужен профиль для \\(app.bundleIdentifier)."
+                        error = true
+                    }
+                } catch {
+                    status = "Не удалось прочитать IPA: \\(error.localizedDescription)"
+                    self.error = true
+                }
             }
             SignetDocumentPicker(isPresented: $showP12, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
                 if let url = urls.first { p12URL = copyIntoSignetFolder(url, subfolder: SignetStorage.certificates); outputURL = nil }
