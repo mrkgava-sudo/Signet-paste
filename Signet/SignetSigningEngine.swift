@@ -525,17 +525,22 @@ struct SignerScreen: View {
                     }
                     Text(status).font(.system(size: 10.8)).foregroundStyle(SignetStyle.text)
                     if busy {
-                        VStack(alignment: .trailing, spacing: 5) {
-                            if signingStageIndeterminate {
-                                ProgressView().tint(SignetStyle.purple)
-                            } else {
-                                ProgressView(value: signingProgress).tint(SignetStyle.purple)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                Text(signingStage)
+                                    .font(.system(size: 9, weight: .medium))
+                                    .foregroundStyle(SignetStyle.muted)
+                                    .lineLimit(2)
+                                Spacer(minLength: 4)
+                                Text("\(Int(signingProgress * 100))%")
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(SignetStyle.text)
                             }
-                                .tint(SignetStyle.purple)
-                                .progressViewStyle(.linear)
-                            Text("\(Int(signingProgress * 100))%")
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                .foregroundStyle(SignetStyle.muted)
+                            if signingStageIndeterminate {
+                                ProgressView().progressViewStyle(.linear).tint(SignetStyle.purple)
+                            } else {
+                                ProgressView(value: signingProgress).progressViewStyle(.linear).tint(SignetStyle.purple)
+                            }
                         }
                     }
                 }
