@@ -23,6 +23,48 @@ struct IPAApplicationInfo {
     let version: String
 }
 
+struct MobileProvisionAudit {
+    let teamID: String
+    let appIdentifier: String
+    let expiresAt: Date?
+    let isExpired: Bool
+    let allowsGetTask: Bool
+    let keychainGroups: [String]
+    let iCloudContainers: [String]
+    let ubiquityContainers: [String]
+    let iCloudServices: [String]
+    let hasICloudKeyValueStore: Bool
+
+    static func read(_ profile: ProvisioningProfile) throws -> MobileProvisionAudit {
+        guard let data = profile.entitlementsXML.data(using: .utf8),
+              let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
+            throw RorkSignError.invalidProvisioningProfile("Не удалось прочитать Entitlements из mobileprovision.")
+        }
+        func strings(_ key: String) -> [String] {
+            if let values = plist[key] as? [String] { return values }
+            if let value = plist[key] as? String { return [value] }
+            return []
+        }
+        let services = strings("com.apple.developer.icloud-services")
+        return MobileProvisionAudit(
+            teamID: profile.teamIdentifier,
+            appIdentifier: profile.applicationIdentifier ?? "Не указан",
+            expiresAt: profile.expirationDate,
+            isExpired: profile.isExpired(),
+            allowsGetTask: (plist["get-task-allow"] as? Bool) ?? false,
+            keychainGroups: strings("keychain-access-groups"),
+            iCloudContainers: strings("com.apple.developer.icloud-container-identifiers"),
+            ubiquityContainers: strings("com.apple.developer.ubiquity-container-identifiers"),
+            iCloudServices: services,
+            hasICloudKeyValueStore: plist["com.apple.developer.ubiquity-kvstore-identifier"] != nil
+        )
+    }
+
+    var hasAnyICloudAccess: Bool {
+        !iCloudContainers.isEmpty || !ubiquityContainers.isEmpty || !iCloudServices.isEmpty || hasICloudKeyValueStore
+    }
+}
+
 enum SignetSigningEngine {
     static func inspectIPA(at url: URL) throws -> IPAApplicationInfo {
         guard let archive = Archive(url: url, accessMode: .read) else {
