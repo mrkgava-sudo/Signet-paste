@@ -11,13 +11,14 @@ enum SignetStorage {
     static let profiles = "Profiles"
     static let tweaks = "Tweaks"
     static let archives = "Archives"
+    static let signingCache = "Signing Cache"
 
     static func folder(_ name: String) -> URL {
         root.appendingPathComponent(name, isDirectory: true)
     }
 
     static func ensureStructure() throws {
-        for name in [signetApps, unsignedApps, signedApps, certificates, profiles, tweaks, archives] {
+        for name in [signetApps, unsignedApps, signedApps, certificates, profiles, tweaks, archives, signingCache] {
             try FileManager.default.createDirectory(at: folder(name), withIntermediateDirectories: true)
         }
     }
