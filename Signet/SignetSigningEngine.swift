@@ -210,12 +210,32 @@ enum SignetSigningEngine {
             )
         )
         progress?(0.94, "Подпись завершена: \(report.signedCodePaths.count) Mach-O, \(report.sealedBundlePaths.count) sealed bundles…")
-        progress?(0.97, "Проверяю созданный IPA…")
+        progress?(0.97, "Проверяю структуру и Bundle ID выходного IPA…")
         let outputValues = try outputURL.resourceValues(forKeys: [.fileSizeKey])
         guard FileManager.default.fileExists(atPath: outputURL.path),
               let outputSize = outputValues.fileSize, outputSize > 0 else {
             throw RorkSignError.invalidArchive("Подписывающий движок не создал корректный выходной IPA.")
         }
+        guard !report.signedCodePaths.isEmpty else {
+            throw RorkSignError.invalidArchive("RorkSign не сообщил ни одного подписанного исполняемого файла.")
+        }
+        let verifiedApp = try inspectIPA(at: outputURL)
+        guard verifiedApp.bundleIdentifier == bundleIdentifier else {
+            throw RorkSignError.invalidArchive(
+                "Bundle ID в готовом IPA не совпадает с запрошенным. Ожидался \(bundleIdentifier), получен \(verifiedApp.bundleIdentifier)."
+            )
+        }
+        guard let outputArchive = Archive(url: outputURL, accessMode: .read),
+              outputArchive.contains(where: { entry in
+                  let parts = entry.path.split(separator: "/")
+                  return parts.count == 3 &&
+                      parts[0] == "Payload" &&
+                      parts[1].hasSuffix(".app") &&
+                      parts[2] == "embedded.mobileprovision"
+              }) else {
+            throw RorkSignError.invalidArchive("В готовом IPA отсутствует встроенный provisioning profile.")
+        }
+        progress?(0.99, "Проверка завершена: Bundle ID и provisioning profile на месте.")
         return report
     }
 
