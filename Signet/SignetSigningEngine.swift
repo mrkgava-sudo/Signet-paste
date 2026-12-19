@@ -192,6 +192,10 @@ enum SignetSigningEngine {
                 rootProvisioningProfile: profileData,
                 dylibInjections: tweakURLs.map { BundleDylibInjection(sourceURL: $0, installName: "@executable_path/\($0.lastPathComponent)", weak: weakTweaks) },
                 codeDirectoryHashingMode: .compatible,
+                signingCache: SigningCacheOptions(
+                    directoryURL: SignetStorage.folder(SignetStorage.signingCache),
+                    readExistingEntries: true
+                ),
                 diagnostics: SigningDiagnostics(eventHandler: { level, message in
                     let prefix = level == .info ? "INFO" : "DEBUG"
                     progress?(0.65, "Подпись: \(message)")
