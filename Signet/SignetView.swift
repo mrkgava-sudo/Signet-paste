@@ -495,7 +495,7 @@ struct Certs: View {
         .background(SignetStyle.background)
         .fileImporter(
             isPresented: $showDocumentPicker,
-            allowedContentTypes: [.data],
+            allowedContentTypes: [.item],
             allowsMultipleSelection: false
         ) { result in
             switch result {
