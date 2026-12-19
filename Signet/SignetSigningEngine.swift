@@ -532,9 +532,15 @@ struct SignerScreen: View {
                                     .foregroundStyle(SignetStyle.muted)
                                     .lineLimit(2)
                                 Spacer(minLength: 4)
-                                Text("\(Int(signingProgress * 100))%")
-                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(SignetStyle.text)
+                                if signingStageIndeterminate {
+                                    Text("В ПРОЦЕССЕ")
+                                        .font(.system(size: 8, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(SignetStyle.amber)
+                                } else {
+                                    Text("\(Int(signingProgress * 100))%")
+                                        .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(SignetStyle.text)
+                                }
                             }
                             if signingStageIndeterminate {
                                 ProgressView().progressViewStyle(.linear).tint(SignetStyle.purple)
