@@ -15,6 +15,11 @@ struct IPAEditOptions {
     var removeSupportedDevices = false
     var removeURLSchemes = false
     var enableFileAccess = false
+
+    var requiresNormalization: Bool {
+        removeAppPlugins || removeWatchPlugins || lowerMinimumIOS ||
+        removeSupportedDevices || removeURLSchemes || enableFileAccess
+    }
 }
 
 struct IPAApplicationInfo {
@@ -63,6 +68,10 @@ struct MobileProvisionAudit {
     var hasAnyICloudAccess: Bool {
         !iCloudContainers.isEmpty || !ubiquityContainers.isEmpty || !iCloudServices.isEmpty || hasICloudKeyValueStore
     }
+}
+
+extension Notification.Name {
+    static let signetSigningLog = Notification.Name("SignetSigningLog")
 }
 
 enum SignetSigningEngine {
@@ -152,30 +161,56 @@ enum SignetSigningEngine {
             try FileManager.default.removeItem(at: outputURL)
         }
         progress?(0.02, "Проверка сертификата и provisioning profile…")
-        let normalizedIPA = try normalizeIPA(ipaURL, options: editOptions) { fraction, stage in
-            progress?(0.02 + fraction * 0.58, stage)
+        let signingInputURL: URL
+        if editOptions.requiresNormalization {
+            progress?(0.03, "Подготовка IPA: применяю выбранные изменения…")
+            signingInputURL = try normalizeIPA(ipaURL, options: editOptions) { fraction, stage in
+                progress?(0.02 + fraction * 0.58, stage)
+            }
+        } else {
+            // RorkSign already reads and rebuilds IPA archives. Avoid a redundant
+            // unzip/re-zip pass when the user has not requested metadata edits.
+            signingInputURL = ipaURL
+            progress?(0.60, "Оптимизация: пропускаю лишнюю распаковку IPA…")
         }
-        progress?(0.62, "IPA подготовлена. Запускаю криптографическую подпись…")
-        defer { try? FileManager.default.removeItem(at: normalizedIPA.deletingLastPathComponent()) }
+        let temporaryWorkspace = editOptions.requiresNormalization
+            ? signingInputURL.deletingLastPathComponent()
+            : nil
+        defer {
+            if let temporaryWorkspace {
+                try? FileManager.default.removeItem(at: temporaryWorkspace)
+            }
+        }
 
-        progress?(0.65, "Движок RorkSign подписывает приложение. Это может занять время…")
-        _ = try RorkSigner.signIPA(
-            at: normalizedIPA,
+        progress?(0.65, "Подпись: запускаю криптографическую обработку…")
+        let report = try RorkSigner.signIPA(
+            at: signingInputURL,
             outputURL: outputURL,
             identity: identity,
             options: AppSigningOptions(
                 bundleIdentifier: bundleIdentifier,
                 rootProvisioningProfile: profileData,
                 dylibInjections: tweakURLs.map { BundleDylibInjection(sourceURL: $0, installName: "@executable_path/\($0.lastPathComponent)", weak: weakTweaks) },
-                codeDirectoryHashingMode: .compatible
+                codeDirectoryHashingMode: .compatible,
+                diagnostics: SigningDiagnostics(eventHandler: { level, message in
+                    let prefix = level == .info ? "INFO" : "DEBUG"
+                    progress?(0.65, "Подпись: \(message)")
+                    NotificationCenter.default.post(
+                        name: .signetSigningLog,
+                        object: nil,
+                        userInfo: ["line": "[\(prefix)] \(message)"]
+                    )
+                })
             )
         )
-        progress?(0.96, "Проверяю созданный IPA…")
+        progress?(0.94, "Подпись завершена: \(report.signedCodePaths.count) Mach-O, \(report.sealedBundlePaths.count) sealed bundles…")
+        progress?(0.97, "Проверяю созданный IPA…")
         let outputValues = try outputURL.resourceValues(forKeys: [.fileSizeKey])
         guard FileManager.default.fileExists(atPath: outputURL.path),
               let outputSize = outputValues.fileSize, outputSize > 0 else {
             throw RorkSignError.invalidArchive("Подписывающий движок не создал корректный выходной IPA.")
         }
+        return report
     }
 
 
@@ -244,7 +279,7 @@ enum SignetSigningEngine {
             let filesToExtract = validatedPaths.filter { entries[$0.index].type != .directory && !directoryPaths.contains($0.path) }
             let extractionCount = max(filesToExtract.count, 1)
             var extractionIndex = 0
-            for item in validatedPaths where entries[item.index].type != .directory {
+            for item in filesToExtract {
                 // A directory wins if the same ZIP path is also recorded as a
                 // file (for example META-INF plus META-INF/manifest).
                 guard !directoryPaths.contains(item.path) else { continue }
@@ -285,10 +320,13 @@ enum SignetSigningEngine {
                 throw RorkSignError.invalidArchive("Не удалось прочитать распакованный IPA.")
             }
 
-            var packedFiles = 0
+            var packedURLs: [URL] = []
             for case let fileURL as URL in enumerator {
                 let values = try fileURL.resourceValues(forKeys: [.isDirectoryKey])
-                if values.isDirectory == true { continue }
+                if values.isDirectory != true { packedURLs.append(fileURL) }
+            }
+            let packedCount = max(packedURLs.count, 1)
+            for (index, fileURL) in packedURLs.enumerated() {
                 let relativePath = String(fileURL.path.dropFirst(root.path.count + 1))
                 guard !relativePath.isEmpty else { continue }
                 try output.addEntry(
@@ -296,8 +334,7 @@ enum SignetSigningEngine {
                     fileURL: fileURL,
                     compressionMethod: .deflate
                 )
-                packedFiles += 1
-                progress?(0.65 + 0.35 * min(Double(packedFiles) / Double(max(extractionCount, 1)), 1), "Собираю IPA: \(packedFiles) файлов")
+                progress?(0.65 + 0.35 * Double(index + 1) / Double(packedCount), "Собираю IPA: \(index + 1) из \(packedURLs.count) файлов")
             }
             return normalizedURL
         } catch {
@@ -361,6 +398,8 @@ struct SignerScreen: View {
     @State private var signingProgress = 0.0
     @State private var signingStageIndeterminate = false
     @State private var signingStage = "Подготовка…"
+    @State private var signingLogs: [String] = []
+    @State private var showSigningLogs = false
     @State private var busy = false
     @State private var status = "Добавь IPA, сертификат и профиль, чтобы начать."
     @State private var error = false
@@ -547,6 +586,14 @@ struct SignerScreen: View {
                             } else {
                                 ProgressView(value: signingProgress).progressViewStyle(.linear).tint(SignetStyle.purple)
                             }
+                            Button {
+                                showSigningLogs = true
+                            } label: {
+                                Label("Открыть журнал подписи", systemImage: "doc.text.magnifyingglass")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(SignetStyle.purple)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -649,6 +696,15 @@ struct SignerScreen: View {
             }
         }
         .onAppear(perform: loadSavedSigningAssets)
+        .onReceive(NotificationCenter.default.publisher(for: .signetSigningLog)) { notification in
+            guard let line = notification.userInfo?["line"] as? String else { return }
+            signingLogs.append(line)
+            if signingLogs.count > 600 { signingLogs.removeFirst(signingLogs.count - 600) }
+        }
+        .sheet(isPresented: $showSigningLogs) {
+            SigningLogSheet(logs: signingLogs)
+                .preferredColorScheme(.dark)
+        }
     }
 
     private func auditRow(_ title: String, value: String, ok: Bool) -> some View {
@@ -851,6 +907,7 @@ struct SignerScreen: View {
         guard let ipaURL, let p12URL, let profileURL else { return }
         busy = true
         error = false
+        signingLogs.removeAll(keepingCapacity: true)
         outputURL = nil
         signedBundleID = nil
         signingProgress = 0.01
@@ -871,24 +928,22 @@ struct SignerScreen: View {
                 let p12 = try Data(contentsOf: p12URL)
                 let profileData = try Data(contentsOf: profileURL)
                 let profile = try RorkSigner.decodeProvisioningProfile(profileData)
-                let finalBundleValue: String
-                if profile.explicitAuthorizedBundleIdentifier == nil {
-                    let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8).lowercased()
-                    let candidate = "\(requestedBundleValue).signet\(suffix)"
-                    guard profile.supportsBundleIdentifier(candidate) else {
-                        throw RorkSignError.invalidProvisioningProfile("Профиль не разрешает уникальный Bundle ID \(candidate). Проверь wildcard-разрешения профиля.")
-                    }
-                    finalBundleValue = candidate
-                } else {
-                    finalBundleValue = requestedBundleValue
+                let finalBundleValue = requestedBundleValue
+                guard !finalBundleValue.isEmpty,
+                      profile.supportsBundleIdentifier(finalBundleValue) else {
+                    throw RorkSignError.invalidProvisioningProfile(
+                        "Provisioning profile не разрешает Bundle ID \(finalBundleValue). Signet сохраняет исходный идентификатор и не подменяет его случайным."
+                    )
                 }
                 DispatchQueue.main.async {
                     signingProgress = 0.02
                     signingStage = "Подготовка IPA"
-                    status = "Подготавливаю IPA и уникальный Bundle ID…"
+                    status = editOptions.requiresNormalization
+                        ? "Применяю изменения к IPA…"
+                        : "Использую прямой путь подписи без лишней распаковки…"
                     signedBundleID = finalBundleValue
                 }
-                try SignetSigningEngine.sign(
+                let signingReport = try SignetSigningEngine.sign(
                     ipaURL: ipaURL,
                     p12Data: p12,
                     password: passwordValue,
@@ -902,18 +957,19 @@ struct SignerScreen: View {
                         DispatchQueue.main.async {
                             signingProgress = fraction
                             signingStage = stage
-                            signingStageIndeterminate = stage.contains("криптографическую подпись") || stage.contains("подписывает приложение")
+                            signingStageIndeterminate = stage.hasPrefix("Подпись:") || stage.contains("криптографическую подпись") || stage.contains("подписывает приложение")
                             status = stage
                         }
                     }
                 )
                 DispatchQueue.main.async {
+                    signingLogs.append("[INFO] Готово: \(signingReport.signedCodePaths.count) Mach-O подписано, \(signingReport.cachedCodePaths.count) взято из cache, \(signingReport.sealedBundlePaths.count) bundle sealed.")
                     signingProgress = 1
                     signingStageIndeterminate = false
                     signingStage = "Готово"
                     busy = false
                     outputURL = output
-                    status = "Подпись завершена. IPA готова к локальной OTA-установке. Bundle ID: \(finalBundleValue)"
+                    status = "Подпись завершена. IPA готова. Bundle ID: \(finalBundleValue)"
                     error = false
                 }
             } catch {
@@ -931,6 +987,50 @@ struct SignerScreen: View {
 }
 
 
+
+private struct SigningLogSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let logs: [String]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 7) {
+                    if logs.isEmpty {
+                        Text("Журнал появится после начала обработки.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(SignetStyle.muted)
+                    } else {
+                        ForEach(Array(logs.enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(SignetStyle.text)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .padding(14)
+            }
+            .background(SignetStyle.background)
+            .navigationTitle("Журнал подписи")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Готово") { dismiss() }
+                        .foregroundStyle(SignetStyle.purple)
+                }
+                ToolbarItem(placement: .topBarLeading) {
+                    ShareLink(item: logs.joined(separator: "\n")) {
+                        Image(systemName: "square.and.arrow.up")
+                            .foregroundStyle(SignetStyle.purple)
+                    }
+                    .disabled(logs.isEmpty)
+                }
+            }
+        }
+    }
+}
 
 /// Streams a signed IPA from the app's loopback interface. The IPA itself is
 /// never uploaded; only install metadata and this temporary localhost URL are
