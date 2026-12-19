@@ -216,8 +216,8 @@ enum SignetSigningEngine {
               let outputSize = outputValues.fileSize, outputSize > 0 else {
             throw RorkSignError.invalidArchive("Подписывающий движок не создал корректный выходной IPA.")
         }
-        guard !report.signedCodePaths.isEmpty else {
-            throw RorkSignError.invalidArchive("RorkSign не сообщил ни одного подписанного исполняемого файла.")
+        guard !report.signedCodePaths.isEmpty || !report.cachedCodePaths.isEmpty else {
+            throw RorkSignError.invalidArchive("RorkSign не сообщил ни одного обработанного исполняемого файла.")
         }
         let verifiedApp = try inspectIPA(at: outputURL)
         guard verifiedApp.bundleIdentifier == bundleIdentifier else {
