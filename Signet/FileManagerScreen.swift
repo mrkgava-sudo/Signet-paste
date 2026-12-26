@@ -27,57 +27,19 @@ struct FileManagerScreen: View {
     private var root: URL { SignetStorage.root }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                if directory.standardizedFileURL != root.standardizedFileURL {
-                    Button { navigateToParent() } label: {
-                        Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)).foregroundStyle(Color.cyan)
-                    }
-                }
-                Spacer()
-                Text("Список файлов").font(.system(size: 21, weight: .bold)).foregroundStyle(.white)
-                Spacer()
-                Menu {
-                    Button { showNewFolder = true } label: { Label("Новая папка", systemImage: "folder.badge.plus") }
-                    Button { showImport = true } label: { Label("Импортировать", systemImage: "square.and.arrow.down") }
-                    Button { zipCurrentFolder() } label: { Label("Упаковать текущую папку", systemImage: "archivebox") }
-                    Button { navigateToRoot() } label: { Label("На главную", systemImage: "house") }
-                } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 19, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 46, height: 46).background(Color.white.opacity(0.12), in: Circle())
-                }
-            }
-            .padding(.horizontal, 18).padding(.vertical, 16)
-            .background(Color(red: 0.07, green: 0.07, blue: 0.07))
-
-            HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.white)
-                TextField("Поиск", text: $search).foregroundStyle(.white).textInputAutocapitalization(.never)
-            }
-            .padding(.horizontal, 14).frame(height: 48)
-            .background(Color(white: 0.18), in: RoundedRectangle(cornerRadius: 7))
-            .padding(.horizontal, 14).padding(.vertical, 14)
-
-            HStack {
-                Text(directory.standardizedFileURL == root.standardizedFileURL ? "SIGNET FOLDER" : directory.lastPathComponent.uppercased())
-                    .font(.system(size: 10, weight: .bold, design: .monospaced)).tracking(1)
-                    .foregroundStyle(.white.opacity(0.55))
-                Spacer()
-                Text("\(visibleEntries.count) объектов").font(.system(size: 10)).foregroundStyle(.white.opacity(0.55))
-            }.padding(.horizontal, 18).padding(.bottom, 7)
-
+        List {
             if visibleEntries.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "folder").font(.system(size: 38)).foregroundStyle(.cyan)
-                    Text(search.isEmpty ? "Папка пуста" : "Ничего не найдено").foregroundStyle(.white.opacity(0.7))
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                Section {
+                    VStack(spacing: 8) {
+                        Image(systemName: "folder").font(.largeTitle).foregroundStyle(SignetStyle.muted)
+                        Text(search.isEmpty ? "Папка пуста" : "Ничего не найдено").font(.headline)
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 24)
+                }
             } else {
-                List {
+                Section {
                     ForEach(visibleEntries, id: \.standardizedFileURL) { url in
                         fileRow(url)
-                            .listRowInsets(EdgeInsets(top: 0, leading: 18, bottom: 0, trailing: 18))
-                            .listRowSeparatorTint(Color.white.opacity(0.2))
-                            .listRowBackground(Color.black)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) { remove(url) } label: { Label("Удалить", systemImage: "trash") }
                                 Button {
@@ -85,31 +47,46 @@ struct FileManagerScreen: View {
                                     prepareMove()
                                     showMove = true
                                 } label: { Label("Переместить", systemImage: "folder") }.tint(.purple)
-                                Button { selected = url; renameName = url.lastPathComponent; showRename = true } label: { Label("Переименовать", systemImage: "pencil") }.tint(.blue)
+                                Button {
+                                    selected = url
+                                    renameName = url.lastPathComponent
+                                    showRename = true
+                                } label: { Label("Переименовать", systemImage: "pencil") }.tint(.blue)
                             }
                     }
+                } header: {
+                    HStack {
+                        Text(directory.standardizedFileURL == root.standardizedFileURL ? "SignetFolder" : directory.lastPathComponent)
+                        Spacer()
+                        Text("\(visibleEntries.count)")
+                    }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .background(Color.black)
             }
         }
-        .background(Color.black.ignoresSafeArea())
-        .animation(.easeInOut(duration: 0.3 / animationSpeed), value: directory)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 18, coordinateSpace: .local)
-                .onEnded { value in
-                    let horizontal = value.translation.width
-                    let vertical = value.translation.height
-                    guard value.startLocation.x <= 32,
-                          horizontal >= 85,
-                          abs(horizontal) > abs(vertical) * 1.35,
-                          directory.standardizedFileURL != root.standardizedFileURL
-                    else { return }
-                    navigateToParent()
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(SignetStyle.background)
+        .searchable(text: $search, prompt: "Поиск")
+        .navigationTitle(directory.standardizedFileURL == root.standardizedFileURL ? "Файлы" : directory.lastPathComponent)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarLeading) {
+                if directory.standardizedFileURL != root.standardizedFileURL {
+                    Button { navigateToParent() } label: { Image(systemName: "chevron.left") }
                 }
-        )
-         .onAppear {
+            }
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Menu {
+                    Button { showNewFolder = true } label: { Label("Новая папка", systemImage: "folder.badge.plus") }
+                    Button { showImport = true } label: { Label("Импортировать", systemImage: "square.and.arrow.down") }
+                    Button { zipCurrentFolder() } label: { Label("Упаковать в ZIP", systemImage: "archivebox") }
+                    Button { navigateToRoot() } label: { Label("На главную", systemImage: "house") }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+            }
+        }
+        .onAppear {
             try? SignetStorage.ensureStructure()
             directory = root
             refresh()
@@ -123,7 +100,7 @@ struct FileManagerScreen: View {
         .alert("Новая папка", isPresented: $showNewFolder) {
             TextField("Название", text: $folderName)
             Button("Создать") { createFolder() }
-            Button("Отмена", role: .cancel) {}
+            Button("Отмена", role: .cancel) { folderName = "" }
         }
         .alert("Переименовать", isPresented: $showRename) {
             TextField("Новое имя", text: $renameName)
@@ -142,10 +119,15 @@ struct FileManagerScreen: View {
                     let title = folder.standardizedFileURL == root.standardizedFileURL
                         ? "SignetFolder / Корень"
                         : folder.path.replacingOccurrences(of: root.path + "/", with: "")
-                    Button(title) { moveSelected(to: folder); showMove = false }
+                    Button(title) {
+                        moveSelected(to: folder)
+                        showMove = false
+                    }
                 }
+                .listStyle(.insetGrouped)
                 .navigationTitle("Переместить в")
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { showMove = false } } }
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .navigationBarLeading) { Button("Отмена") { showMove = false } } }
             }
             .presentationDetents([.medium, .large])
         }
@@ -154,24 +136,25 @@ struct FileManagerScreen: View {
     @ViewBuilder private func fileRow(_ url: URL) -> some View {
         let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
         HStack(spacing: 12) {
-            Image(systemName: icon(for: url, isDirectory: isDirectory))
-                .font(.system(size: 35, weight: .regular))
-                .foregroundStyle(isDirectory ? Color.blue : iconColor(for: url))
-                .frame(width: 54, height: 58)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(url.lastPathComponent).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
-                Text(isDirectory ? "\(childCount(url)) Объект(ов)" : "\(fileSize(url))  \(modifiedDate(url))")
-                    .font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+            SignetRowIcon(name: icon(for: url, isDirectory: isDirectory), tint: iconColor(for: url, isDirectory: isDirectory))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(url.lastPathComponent).font(.subheadline.weight(.semibold)).foregroundStyle(SignetStyle.text).lineLimit(1)
+                Text(isDirectory ? "\(childCount(url)) объектов" : "\(fileSize(url)) · \(modifiedDate(url))")
+                    .font(.caption).foregroundStyle(SignetStyle.muted).lineLimit(1)
             }
             Spacer(minLength: 4)
             Button { showInfoFor(url) } label: {
-                Image(systemName: "info.circle").font(.system(size: 24)).foregroundStyle(.cyan)
-            }.buttonStyle(.plain)
+                Image(systemName: "info.circle").foregroundStyle(SignetStyle.purple)
+            }
+            .buttonStyle(.borderless)
         }
-        .frame(minHeight: 58).contentShape(Rectangle())
+        .contentShape(Rectangle())
         .onTapGesture {
             if isDirectory { navigateInto(url) }
-            else if url.pathExtension.lowercased() == "zip" { selected = url; unzipSelected() }
+            else if url.pathExtension.lowercased() == "zip" {
+                selected = url
+                unzipSelected()
+            }
         }
         .contextMenu {
             if isDirectory {
@@ -268,8 +251,6 @@ struct FileManagerScreen: View {
     private func zipCurrentFolder() { zip(directory) }
     private func zip(_ folder: URL) {
         let isRootFolder = folder.standardizedFileURL == root.standardizedFileURL
-        // Keep a root archive inside SignetFolder so it remains visible in this file manager.
-        // Subfolder archives stay beside the selected folder, as before.
         let outputDirectory = isRootFolder ? folder : folder.deletingLastPathComponent()
         let output = uniqueURL(outputDirectory.appendingPathComponent(folder.lastPathComponent + ".zip"))
         do {
@@ -285,7 +266,6 @@ struct FileManagerScreen: View {
                 throw NSError(domain: "SignetArchive", code: 2, userInfo: [NSLocalizedDescriptionKey: "Не удалось прочитать папку."])
             }
             for case let file as URL in enumerator {
-                // The root ZIP is created inside the folder being archived; never add it to itself.
                 if file.standardizedFileURL == output.standardizedFileURL { continue }
                 let values = try file.resourceValues(forKeys: [.isDirectoryKey])
                 if values.isDirectory == true { continue }
@@ -305,13 +285,17 @@ struct FileManagerScreen: View {
     private func unzipSelected() {
         guard let selected else { return }
         do {
-            guard let archive = Archive(url: selected, accessMode: .read) else { throw NSError(domain: "SignetArchive", code: 3, userInfo: [NSLocalizedDescriptionKey: "Некорректный ZIP-архив."]) }
+            guard let archive = Archive(url: selected, accessMode: .read) else {
+                throw NSError(domain: "SignetArchive", code: 3, userInfo: [NSLocalizedDescriptionKey: "Некорректный ZIP-архив."])
+            }
             let target = uniqueURL(directory.appendingPathComponent(selected.deletingPathExtension().lastPathComponent, isDirectory: true))
             try fm.createDirectory(at: target, withIntermediateDirectories: true)
             let rootPath = target.standardizedFileURL.path + "/"
             for entry in archive {
                 let destination = target.appendingPathComponent(entry.path).standardizedFileURL
-                guard destination.path.hasPrefix(rootPath) else { throw NSError(domain: "SignetArchive", code: 4, userInfo: [NSLocalizedDescriptionKey: "В архиве обнаружен недопустимый путь."]) }
+                guard destination.path.hasPrefix(rootPath) else {
+                    throw NSError(domain: "SignetArchive", code: 4, userInfo: [NSLocalizedDescriptionKey: "В архиве обнаружен недопустимый путь."])
+                }
                 try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
                 _ = try archive.extract(entry, to: destination)
             }
@@ -332,7 +316,7 @@ struct FileManagerScreen: View {
     private func modifiedDate(_ url: URL) -> String {
         let d = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? nil
         guard let d else { return "—" }
-        let f = DateFormatter(); f.dateFormat = "dd/MM/yyyy"; return f.string(from: d)
+        let f = DateFormatter(); f.dateFormat = "dd.MM.yyyy"; return f.string(from: d)
     }
     private func uniqueURL(_ url: URL) -> URL {
         guard fm.fileExists(atPath: url.path) else { return url }
@@ -355,11 +339,12 @@ struct FileManagerScreen: View {
         default: return "doc.fill"
         }
     }
-    private func iconColor(for url: URL) -> Color {
+    private func iconColor(for url: URL, isDirectory: Bool) -> Color {
+        if isDirectory { return SignetStyle.purple }
         switch url.pathExtension.lowercased() {
-        case "ipa": return .white
-        case "zip", "deb": return .orange
-        default: return .cyan
+        case "ipa": return SignetStyle.pink
+        case "zip", "deb": return SignetStyle.amber
+        default: return SignetStyle.green
         }
     }
     private func notify(_ text: String) { message = text; showMessage = true }

@@ -69,20 +69,20 @@ enum SignetSigningEngine {
         if FileManager.default.fileExists(atPath: outputURL.path) {
             try FileManager.default.removeItem(at: outputURL)
         }
-        let normalizedIPA = try normalizeIPA(ipaURL, options: editOptions)
-        defer { try? FileManager.default.removeItem(at: normalizedIPA.deletingLastPathComponent()) }
+        let ipa = try KSignIPA.prepare(ipaURL, options: editOptions)
+        defer { try? FileManager.default.removeItem(at: ipa.workspace) }
 
-        _ = try RorkSigner.signIPA(
-            at: normalizedIPA,
-            outputURL: outputURL,
-            identity: identity,
-            options: AppSigningOptions(
-                bundleIdentifier: bundleIdentifier,
-                rootProvisioningProfile: profileData,
-                dylibInjections: tweakURLs.map { BundleDylibInjection(sourceURL: $0, installName: "@executable_path/\($0.lastPathComponent)", weak: weakTweaks) },
-                codeDirectoryHashingMode: .compatible
-            )
+        try KSignSigner.signAll(
+            in: ipa,
+            bundleIdentifier: bundleIdentifier,
+            p12Data: p12Data,
+            password: password,
+            profileData: profileData,
+            profile: profile,
+            tweakURLs: tweakURLs,
+            weakTweaks: weakTweaks
         )
+        try KSignIPA.pack(ipa, to: outputURL)
         let outputValues = try outputURL.resourceValues(forKeys: [.fileSizeKey])
         guard FileManager.default.fileExists(atPath: outputURL.path),
               let outputSize = outputValues.fileSize, outputSize > 0 else {
@@ -90,151 +90,6 @@ enum SignetSigningEngine {
         }
     }
 
-
-    /// Mirrors Ksign's ZIPFoundation extraction flow: extract into an isolated
-    /// work directory, then rebuild a clean IPA for the signing engine.
-    /// Directory paths are collected before extraction so a conflicting ZIP
-    /// record such as a file named META-INF cannot block META-INF/ contents.
-    private static func normalizeIPA(_ sourceURL: URL, options: IPAEditOptions) throws -> URL {
-        let fileManager = FileManager.default
-        let workspace = fileManager.temporaryDirectory
-            .appendingPathComponent("SignetIPA-\(UUID().uuidString)", isDirectory: true)
-        let root = workspace.appendingPathComponent("ArchiveRoot", isDirectory: true)
-        let normalizedURL = workspace.appendingPathComponent("normalized.ipa")
-
-        do {
-            try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
-            guard let input = Archive(url: sourceURL, accessMode: .read) else {
-                throw RorkSignError.invalidArchive("Не удалось открыть исходный IPA как ZIP-архив.")
-            }
-
-            let entries = Array(input)
-            var directoryPaths = Set<String>()
-            var validatedPaths: [(index: Int, path: String, components: [String])] = []
-            for (entryIndex, entry) in entries.enumerated() {
-                let rawPath = entry.path
-                let components = rawPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-                guard !rawPath.hasPrefix("/"),
-                      !rawPath.contains("\\"),
-                      !rawPath.contains("\0"),
-                      !components.isEmpty,
-                      components.allSatisfy({ $0 != "." && $0 != ".." }) else {
-                    throw RorkSignError.invalidArchive("В IPA найден небезопасный путь: \(rawPath)")
-                }
-
-                let path = components.joined(separator: "/")
-                validatedPaths.append((entryIndex, path, components))
-
-                if entry.type == .directory {
-                    directoryPaths.insert(path)
-                }
-                if components.count > 1 {
-                    for length in 1..<components.count {
-                        directoryPaths.insert(components.prefix(length).joined(separator: "/"))
-                    }
-                }
-            }
-
-            // Create every directory before extracting files, independent of
-            // the order in which ZIP records happen to be stored.
-            for path in directoryPaths.sorted(by: { $0.filter({ $0 == "/" }).count < $1.filter({ $0 == "/" }).count }) {
-                let destination = path.split(separator: "/").reduce(root) {
-                    $0.appendingPathComponent(String($1), isDirectory: true)
-                }
-                let values = try? fileManager.attributesOfItem(atPath: destination.path)
-                if (values?[.type] as? FileAttributeType) == .typeSymbolicLink {
-                    try fileManager.removeItem(at: destination)
-                } else if values != nil &&
-                           (values?[.type] as? FileAttributeType) != .typeDirectory {
-                    try fileManager.removeItem(at: destination)
-                }
-                try fileManager.createDirectory(at: destination, withIntermediateDirectories: true)
-            }
-
-            var extractedFiles = Set<String>()
-            for item in validatedPaths where entries[item.index].type != .directory {
-                // A directory wins if the same ZIP path is also recorded as a
-                // file (for example META-INF plus META-INF/manifest).
-                guard !directoryPaths.contains(item.path) else { continue }
-
-                var ancestor = root
-                for component in item.components.dropLast() {
-                    ancestor.appendPathComponent(component, isDirectory: true)
-                    let values = try? fileManager.attributesOfItem(atPath: ancestor.path)
-                    if (values?[.type] as? FileAttributeType) == .typeSymbolicLink {
-                        throw RorkSignError.invalidArchive("Путь IPA проходит через символическую ссылку: \(item.path)")
-                    }
-                }
-
-                let destination = item.components.reduce(root) {
-                    $0.appendingPathComponent($1)
-                }
-                if extractedFiles.contains(item.path),
-                   fileManager.fileExists(atPath: destination.path) {
-                    try fileManager.removeItem(at: destination)
-                }
-                try input.extract(entries[item.index], to: destination)
-                extractedFiles.insert(item.path)
-            }
-
-            try applyEdits(to: root, options: options)
-
-            guard let output = Archive(url: normalizedURL, accessMode: .create) else {
-                throw RorkSignError.invalidArchive("Не удалось создать нормализованный IPA.")
-            }
-            guard let enumerator = fileManager.enumerator(
-                at: root,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: []
-            ) else {
-                throw RorkSignError.invalidArchive("Не удалось прочитать распакованный IPA.")
-            }
-
-            for case let fileURL as URL in enumerator {
-                let values = try fileURL.resourceValues(forKeys: [.isDirectoryKey])
-                if values.isDirectory == true { continue }
-                let relativePath = String(fileURL.path.dropFirst(root.path.count + 1))
-                guard !relativePath.isEmpty else { continue }
-                try output.addEntry(
-                    with: relativePath,
-                    fileURL: fileURL,
-                    compressionMethod: .deflate
-                )
-            }
-            return normalizedURL
-        } catch {
-            try? fileManager.removeItem(at: workspace)
-            throw error
-        }
-    }
-
-    private static func applyEdits(to root: URL, options: IPAEditOptions) throws {
-        let fm = FileManager.default
-        let payload = root.appendingPathComponent("Payload", isDirectory: true)
-        guard let apps = try? fm.contentsOfDirectory(at: payload, includingPropertiesForKeys: [.isDirectoryKey]) else { return }
-        for app in apps where app.pathExtension.lowercased() == "app" {
-            if options.removeAppPlugins {
-                let plugins = app.appendingPathComponent("PlugIns", isDirectory: true)
-                if fm.fileExists(atPath: plugins.path) { try fm.removeItem(at: plugins) }
-            }
-            if options.removeWatchPlugins {
-                let watch = app.appendingPathComponent("Watch", isDirectory: true)
-                if fm.fileExists(atPath: watch.path) { try fm.removeItem(at: watch) }
-            }
-            let plistURL = app.appendingPathComponent("Info.plist")
-            guard let plistData = try? Data(contentsOf: plistURL),
-                  var plist = (try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil)) as? [String: Any] else { continue }
-            if options.lowerMinimumIOS { plist["MinimumOSVersion"] = "10.0" }
-            if options.removeSupportedDevices { plist.removeValue(forKey: "UISupportedDevices") }
-            if options.removeURLSchemes { plist.removeValue(forKey: "CFBundleURLTypes") }
-            if options.enableFileAccess {
-                plist["UIFileSharingEnabled"] = true
-                plist["LSSupportsOpeningDocumentsInPlace"] = true
-            }
-            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
-            try data.write(to: plistURL, options: .atomic)
-        }
-    }
 
 }
 
@@ -267,233 +122,390 @@ struct SignerScreen: View {
     @State private var installing = false
     @State private var localInstallServer: SignetLocalInstallServer?
     @State private var installBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+    @State private var showSettings = false
+    @State private var savedIPAs: [URL] = []
+    @State private var savedP12s: [URL] = []
+    @State private var savedProfiles: [URL] = []
 
     private var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 11) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Подпись приложения").font(.system(size: 10, weight: .semibold)).tracking(2).foregroundStyle(SignetStyle.pink)
-                        Text("Подпись IPA").font(.system(size: 22.5, weight: .bold)).foregroundStyle(SignetStyle.text)
-                        Text("Собери комплект и запусти переподпись.").font(.system(size: 10.8)).foregroundStyle(SignetStyle.muted)
-                    }
-                    Spacer()
-                    VStack(spacing: 5) {
-                        Image(systemName: "bolt.shield.fill").font(.system(size: 17.1, weight: .bold)).foregroundStyle(SignetStyle.purple)
-                        Text("Локально").font(.system(size: 9, weight: .semibold)).tracking(1).foregroundStyle(SignetStyle.green)
-                    }
-                    .frame(width: 58, height: 58)
-                    .signetGlass(cornerRadius: 16)
-                    
-                }
-                HStack(spacing: 8) {
-                    signingStatusChip("IPA", ready: ipaURL != nil)
-                    signingStatusChip("P12", ready: p12URL != nil)
-                    signingStatusChip("PROFILE", ready: profileURL != nil)
-                }
-                VStack(alignment: .leading, spacing: 13) {
-                    HStack {
-                        sectionLabel("Приложение")
-                        Spacer()
-                        Text("Обязательно").font(.system(size: 9, weight: .medium)).foregroundStyle(SignetStyle.muted)
-                    }
-                    signingFileCard(title: "Исходное приложение", subtitle: ipaURL?.lastPathComponent ?? "Выбери файл .ipa", icon: "app.dashed", ready: ipaURL != nil) { showIPA = true }
-                    Rectangle().fill(SignetStyle.line).frame(height: 1)
-                    HStack {
-                        sectionLabel("Сертификат")
-                        Spacer()
-                        Text("P12").font(.system(size: 8, weight: .heavy, design: .monospaced)).foregroundStyle(SignetStyle.muted)
-                    }
-                    signingFileCard(title: "Сертификат P12", subtitle: p12URL?.lastPathComponent ?? "Сертификат с приватным ключом", icon: "key.horizontal.fill", ready: p12URL != nil) { showP12 = true }
-                    HStack(spacing: 9) {
-                        Image(systemName: "lock.fill").foregroundStyle(SignetStyle.pink)
+        List {
+            Section {
+                fileRow(
+                    title: "Исходный IPA",
+                    subtitle: ipaURL?.lastPathComponent ?? "Выбери .ipa из Файлов или библиотеки",
+                    icon: "shippingbox.fill",
+                    tint: SignetStyle.purple,
+                    ready: ipaURL != nil,
+                    saved: savedIPAs,
+                    choose: { showIPA = true },
+                    pick: { url in selectIPA(url) }
+                )
+            } header: {
+                Text("Приложение")
+            }
+
+            Section {
+                fileRow(
+                    title: "Сертификат P12",
+                    subtitle: p12URL?.lastPathComponent ?? "Сертификат с приватным ключом",
+                    icon: "key.horizontal.fill",
+                    tint: SignetStyle.amber,
+                    ready: p12URL != nil,
+                    saved: savedP12s,
+                    choose: { showP12 = true },
+                    pick: { url in selectP12(url) }
+                )
+                if p12URL != nil {
+                    HStack(spacing: 10) {
+                        Image(systemName: "lock.fill").foregroundStyle(SignetStyle.amber)
                         Group {
                             if showPassword { TextField("Пароль сертификата", text: $password) }
                             else { SecureField("Пароль сертификата", text: $password) }
                         }
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                         Button { showPassword.toggle() } label: {
                             Image(systemName: showPassword ? "eye.slash" : "eye").foregroundStyle(SignetStyle.muted)
                         }
-                    }
-                    .font(.system(size: 11.7))
-                    .foregroundStyle(SignetStyle.text)
-                    .padding(14).signetGlass(cornerRadius: 13)
-                    Rectangle().fill(SignetStyle.line).frame(height: 1)
-                    HStack {
-                        sectionLabel("Профиль подписи")
-                        Spacer()
-                        Text("Профиль").font(.system(size: 8, weight: .heavy, design: .monospaced)).foregroundStyle(SignetStyle.muted)
-                    }
-                    signingFileCard(title: "Provisioning profile", subtitle: profileURL?.lastPathComponent ?? "Выбери .mobileprovision", icon: "doc.badge.gearshape", ready: profileURL != nil) { showProfile = true }
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionLabel("TWEAK INJECTION")
-                        Button { showTweaks = true } label: {
-                            HStack {
-                                Image(systemName: "puzzlepiece.extension.fill").foregroundStyle(SignetStyle.pink)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("Добавить .dylib твики").font(.system(size: 11.7, weight: .semibold)).foregroundStyle(SignetStyle.text)
-                                    Text(tweakURLs.isEmpty ? "Не выбраны · можно пропустить" : "Выбрано: \(tweakURLs.count)").font(.system(size: 10)).foregroundStyle(SignetStyle.muted)
-                                }
-                                Spacer()
-                                Image(systemName: "plus.circle").foregroundStyle(SignetStyle.purple)
-                            }.padding(12).background(SignetStyle.surface2).clipShape(RoundedRectangle(cornerRadius: 13))
-                        }.buttonStyle(.plain)
-                        ForEach(tweakURLs, id: \.standardizedFileURL) { tweak in
-                            HStack {
-                                Image(systemName: "shippingbox.fill").foregroundStyle(SignetStyle.pink)
-                                Text(tweak.lastPathComponent).font(.system(size: 10)).foregroundStyle(SignetStyle.text).lineLimit(1)
-                                Spacer()
-                                Button { tweakURLs.removeAll { $0 == tweak } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(SignetStyle.muted) }
-                            }
-                        }
-                        Toggle("Слабая загрузка (weak)", isOn: $weakTweaks)
-                            .font(.system(size: 10.5)).tint(SignetStyle.purple)
-                        Text("Твики будут добавлены в приложение и подписаны вместе с IPA. Совместимость и разрешения зависят от самого твика и целевого приложения.")
-                            .font(.system(size: 9.5)).foregroundStyle(SignetStyle.muted)
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        sectionLabel("Модификации IPA")
-                        Toggle("Удалить все плагины приложения", isOn: $removeAppPlugins)
-                        Toggle("Удалить плагины для часов", isOn: $removeWatchPlugins)
-                        Toggle("Понизить требуемую версию iOS до 10.0", isOn: $lowerMinimumIOS)
-                        Toggle("Удалить UISupportedDevices", isOn: $removeSupportedDevices)
-                        Toggle("Удалить URL-схемы", isOn: $removeURLSchemes)
-                        Toggle("Включить доступ к файлам", isOn: $enableFileAccess)
-                    }
-                    .font(.system(size: 10.5))
-                    .tint(SignetStyle.purple)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionLabel("Идентификатор приложения")
-                        TextField("com.example.application", text: $bundleID)
-                            .textInputAutocapitalization(.never).autocorrectionDisabled()
-                            .font(.system(size: 11.7, weight: .medium, design: .monospaced))
-                            .foregroundStyle(SignetStyle.text)
-                            .padding(14).signetGlass(cornerRadius: 13)
-                        Text("Bundle ID должен соответствовать разрешениям профиля.")
-                            .font(.system(size: 10)).foregroundStyle(SignetStyle.muted)
+                        .buttonStyle(.borderless)
                     }
                 }
-                .padding(12).signetGlass(cornerRadius: 18)
-                
-
-                Button(action: startSigning) {
-                    HStack(spacing: 10) {
-                        if busy { ProgressView().tint(Color(hex: 0x08100B)) }
-                        Image(systemName: busy ? "gearshape.2.fill" : "bolt.fill")
-                        Text(busy ? "Подписываю…" : "Подписать IPA")
-                            .tracking(0.7)
-                    }
-                    .font(.system(size: 11.7, weight: .semibold))
-                    .foregroundStyle(Color(hex: 0x08100B))
-                    .frame(maxWidth: .infinity).padding(18)
-                    .background(SignetStyle.purple, in: RoundedRectangle(cornerRadius: 12))
-                }
-                .buttonStyle(.plain)
-                .disabled(busy || ipaURL == nil || p12URL == nil || profileURL == nil || password.isEmpty || bundleID.isEmpty)
-                .opacity((busy || ipaURL == nil || p12URL == nil || profileURL == nil || password.isEmpty || bundleID.isEmpty) ? 0.42 : 1)
-
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Circle().fill(error ? Color(hex: 0xFF7777) : (busy ? SignetStyle.amber : SignetStyle.green)).frame(width: 7, height: 7)
-                        Text(error ? "Ошибка" : (busy ? "Выполняется" : "Состояние")).font(.system(size: 9, weight: .heavy, design: .monospaced)).tracking(1)
-                            .foregroundStyle(error ? Color(hex: 0xFF7777) : SignetStyle.muted)
-                        Spacer()
-                        Text(busy ? "Работаю" : (error ? "Проверка" : "Готово")).font(.system(size: 8, weight: .black, design: .monospaced)).foregroundStyle(busy ? SignetStyle.amber : SignetStyle.muted)
-                    }
-                    Text(status).font(.system(size: 10.8)).foregroundStyle(SignetStyle.text)
-                    if busy {
-                        VStack(alignment: .trailing, spacing: 5) {
-                            ProgressView(value: signingProgress)
-                                .tint(SignetStyle.purple)
-                                .progressViewStyle(.linear)
-                            Text("\(Int(signingProgress * 100))%")
-                                .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                .foregroundStyle(SignetStyle.muted)
-                        }
-                    }
-                }
-                .padding(12).signetGlass(cornerRadius: 15)
-                
-
-                if let outputURL {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(spacing: 9) {
-                            Image(systemName: "checkmark.seal.fill").foregroundStyle(SignetStyle.green)
-                            Text("IPA готова").font(.system(size: 10, weight: .black, design: .monospaced)).tracking(1).foregroundStyle(SignetStyle.green)
-                        }
-                        Text(outputURL.lastPathComponent).font(.system(size: 10.8, weight: .semibold)).foregroundStyle(SignetStyle.text).lineLimit(2)
-                        Button {
-                            Task { await startDirectInstall() }
-                        } label: {
-                            Label(installing ? "Подготовка установки…" : "Установить", systemImage: "arrow.down.to.line")
-                                .font(.system(size: 12.6, weight: .semibold)).foregroundStyle(.white)
-                                .frame(maxWidth: .infinity).padding(13).background(SignetStyle.purple, in: RoundedRectangle(cornerRadius: 12))
-                        }
-                        .disabled(installing)
-                        ShareLink(item: outputURL) {
-                            Label("Экспортировать IPA", systemImage: "square.and.arrow.down")
-                                .font(.system(size: 10.8, weight: .medium)).foregroundStyle(SignetStyle.purple)
-                                .frame(maxWidth: .infinity).padding(10)
-                        }
-                        Text("IPA остаётся на iPhone. HTTPS-манифест получает Bundle ID, название, версию и временную localhost-ссылку; сам IPA не загружается.")
-                            .font(.system(size: 10)).foregroundStyle(SignetStyle.muted)
-                        if localInstallServer != nil {
-                            Button {
-                                localInstallServer?.stop()
-                                localInstallServer = nil
-                                if installBackgroundTask != .invalid {
-                                    UIApplication.shared.endBackgroundTask(installBackgroundTask)
-                                    installBackgroundTask = .invalid
-                                }
-                                status = "Локальная раздача IPA остановлена."
-                            } label: {
-                                Label("Остановить установку", systemImage: "stop.circle")
-                                    .font(.system(size: 11, weight: .medium))
-                                    .foregroundStyle(SignetStyle.muted)
-                                    .frame(maxWidth: .infinity).padding(8)
-                            }
-                        }
-                    }
-                    .padding(12).signetGlass(cornerRadius: 17)
-                    
-                }
-
-                Text("Для Ad Hoc установки профиль должен содержать UDID этого iPhone. Не закрывай Signet, пока iOS не начнёт загрузку.")
-                    .font(.system(size: 10)).foregroundStyle(SignetStyle.muted).padding(.horizontal, 2)
+            } header: {
+                Text("Сертификат")
+            } footer: {
+                Text("Пароль P12 хранится в Keychain и не покидает устройство.")
             }
-            .padding(.horizontal, 18).padding(.top, 9).padding(.bottom, 28)
+
+            Section {
+                fileRow(
+                    title: "Provisioning profile",
+                    subtitle: profileURL?.lastPathComponent ?? "Выбери .mobileprovision",
+                    icon: "doc.badge.gearshape",
+                    tint: SignetStyle.green,
+                    ready: profileURL != nil,
+                    saved: savedProfiles,
+                    choose: { showProfile = true },
+                    pick: { url in selectProfile(url) }
+                )
+            } header: {
+                Text("Профиль подписи")
+            }
+
+            Section {
+                TextField("com.example.application", text: $bundleID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .font(.system(.subheadline, design: .monospaced))
+            } header: {
+                Text("Идентификатор приложения")
+            } footer: {
+                Text("Bundle ID должен соответствовать разрешениям профиля.")
+            }
+
+            Section {
+                Button { showTweaks = true } label: {
+                    Label("Добавить .dylib твики", systemImage: "puzzlepiece.extension.fill")
+                }
+                ForEach(tweakURLs, id: \.standardizedFileURL) { tweak in
+                    HStack {
+                        Image(systemName: "shippingbox.fill").foregroundStyle(SignetStyle.pink)
+                        Text(tweak.lastPathComponent).font(.footnote).lineLimit(1)
+                        Spacer()
+                        Button { tweakURLs.removeAll { $0 == tweak } } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(SignetStyle.muted)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                }
+                Toggle("Слабая загрузка (weak)", isOn: $weakTweaks)
+            } header: {
+                Text("Твики")
+            } footer: {
+                Text("Твики добавляются в приложение и подписываются вместе с IPA.")
+            }
+
+            Section("Модификации IPA") {
+                Toggle("Удалить все плагины приложения", isOn: $removeAppPlugins)
+                Toggle("Удалить плагины для часов", isOn: $removeWatchPlugins)
+                Toggle("Понизить требуемую версию iOS до 10.0", isOn: $lowerMinimumIOS)
+                Toggle("Удалить UISupportedDevices", isOn: $removeSupportedDevices)
+                Toggle("Удалить URL-схемы", isOn: $removeURLSchemes)
+                Toggle("Включить доступ к файлам", isOn: $enableFileAccess)
+            }
+            .font(.subheadline)
+
+            Section {
+                Button(action: startSigning) {
+                    HStack(spacing: 8) {
+                        if busy { ProgressView().tint(.white) }
+                        else { Image(systemName: "bolt.fill") }
+                        Text(busy ? "Подписываю…" : "Подписать IPA")
+                    }
+                }
+                .buttonStyle(SignetPrimaryButtonStyle())
+                .disabled(!canSign || busy)
+                .opacity(canSign && !busy ? 1 : 0.45)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+
+            Section {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(error ? SignetStyle.red : (busy ? SignetStyle.amber : SignetStyle.green))
+                        .frame(width: 8, height: 8)
+                    Text(error ? "Ошибка" : (busy ? "Выполняется" : "Готово"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(SignetStyle.muted)
+                    Spacer()
+                    if busy { Text("\(Int(signingProgress * 100))%").font(.caption.monospacedDigit()).foregroundStyle(SignetStyle.muted) }
+                }
+                Text(status).font(.footnote).foregroundStyle(SignetStyle.text)
+                if busy {
+                    ProgressView(value: signingProgress).tint(SignetStyle.purple)
+                }
+            } header: {
+                Text("Состояние")
+            }
+
+            if let outputURL {
+                Section {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.seal.fill").foregroundStyle(SignetStyle.green)
+                        Text(outputURL.lastPathComponent).font(.footnote.weight(.semibold)).lineLimit(2)
+                    }
+                    Button {
+                        Task { await startDirectInstall() }
+                    } label: {
+                        Label(installing ? "Подготовка установки…" : "Установить", systemImage: "arrow.down.to.line")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(installing)
+                    ShareLink(item: outputURL) {
+                        Label("Экспортировать IPA", systemImage: "square.and.arrow.down")
+                    }
+                    if localInstallServer != nil {
+                        Button(role: .destructive) {
+                            stopInstall()
+                        } label: {
+                            Label("Остановить установку", systemImage: "stop.circle")
+                        }
+                    }
+                } header: {
+                    Text("Результат")
+                } footer: {
+                    Text("IPA остаётся на iPhone. Для Ad Hoc установки профиль должен содержать UDID этого iPhone. Не закрывай Signet, пока iOS не начнёт загрузку.")
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(SignetStyle.background)
+        .navigationTitle("Подпись")
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+            }
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsPanel()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .background {
-            SignetDocumentPicker(isPresented: $showIPA, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
-                if let url = urls.first { ipaURL = copyIntoSignetFolder(url, subfolder: SignetStorage.unsignedApps); outputURL = nil }
-            }
-            SignetDocumentPicker(isPresented: $showP12, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
-                if let url = urls.first { p12URL = copyIntoSignetFolder(url, subfolder: SignetStorage.certificates); outputURL = nil }
-            }
-            SignetDocumentPicker(isPresented: $showProfile, allowedContentTypes: [.item], allowsMultipleSelection: false) { urls in
+            SignetDocumentPicker(isPresented: $showIPA, allowedContentTypes: [.ipaArchive, .archive, .item], allowsMultipleSelection: false) { urls in
                 if let url = urls.first {
-                    profileURL = copyIntoSignetFolder(url, subfolder: SignetStorage.profiles)
-                    if let localURL = profileURL, let data = try? Data(contentsOf: localURL), let profile = try? RorkSigner.decodeProvisioningProfile(data) {
-                        if let authorized = profile.explicitAuthorizedBundleIdentifier { bundleID = authorized }
-                        status = "Профиль прочитан · Team ID: \(profile.teamIdentifier)"
-                        error = false
+                    guard url.pathExtension.lowercased() == "ipa" else {
+                        status = "Выбери файл .ipa."
+                        error = true
+                        return
+                    }
+                    if let local = copyIntoSignetFolder(url, subfolder: SignetStorage.unsignedApps) {
+                        selectIPA(local)
                     }
                 }
             }
-            SignetDocumentPicker(isPresented: $showTweaks, allowedContentTypes: [.item], allowsMultipleSelection: true) { urls in
+            SignetDocumentPicker(isPresented: $showP12, allowedContentTypes: [.pkcs12Bundle, .data, .item], allowsMultipleSelection: false) { urls in
+                if let url = urls.first {
+                    guard url.pathExtension.lowercased() == "p12" else {
+                        status = "Выбери сертификат .p12."
+                        error = true
+                        return
+                    }
+                    if let local = copyIntoSignetFolder(url, subfolder: SignetStorage.certificates) {
+                        selectP12(local)
+                    }
+                }
+            }
+            SignetDocumentPicker(isPresented: $showProfile, allowedContentTypes: [.provisioningProfile, .data, .item], allowsMultipleSelection: false) { urls in
+                if let url = urls.first {
+                    guard url.pathExtension.lowercased() == "mobileprovision" else {
+                        status = "Выбери файл .mobileprovision."
+                        error = true
+                        return
+                    }
+                    if let local = copyIntoSignetFolder(url, subfolder: SignetStorage.profiles) {
+                        selectProfile(local)
+                    }
+                }
+            }
+            SignetDocumentPicker(isPresented: $showTweaks, allowedContentTypes: [.dylibLibrary, .data, .item], allowsMultipleSelection: true) { urls in
+                var added = 0
                 for url in urls where url.pathExtension.lowercased() == "dylib" {
-                    if let local = copyIntoSignetFolder(url, subfolder: SignetStorage.tweaks), !tweakURLs.contains(local) { tweakURLs.append(local) }
+                    if let local = copyIntoSignetFolder(url, subfolder: SignetStorage.tweaks), !tweakURLs.contains(local) {
+                        tweakURLs.append(local)
+                        added += 1
+                    }
                 }
                 if urls.contains(where: { $0.pathExtension.lowercased() != "dylib" }) {
                     status = "Пока поддерживаются отдельные .dylib файлы. .deb-пакеты требуют отдельной распаковки."
+                } else if added > 0 {
+                    status = "Твики добавлены: \(added)."
                 }
             }
         }
-        .onAppear(perform: loadSavedSigningAssets)
+        .onAppear {
+            refreshSaved()
+            loadSavedSigningAssets()
+        }
+    }
+
+    private var canSign: Bool {
+        ipaURL != nil && p12URL != nil && profileURL != nil && !password.isEmpty && !bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private func refreshSaved() {
+        try? SignetStorage.ensureStructure()
+        savedIPAs = SignetStorage.contents(of: SignetStorage.unsignedApps).filter { $0.pathExtension.lowercased() == "ipa" }
+        savedP12s = SignetStorage.contents(of: SignetStorage.certificates).filter { $0.pathExtension.lowercased() == "p12" }
+        savedProfiles = SignetStorage.contents(of: SignetStorage.profiles).filter { $0.pathExtension.lowercased() == "mobileprovision" }
+    }
+
+    private func selectIPA(_ url: URL) {
+        ipaURL = url
+        outputURL = nil
+        error = false
+        guard let info = KSignIPA.inspect(url) else {
+            status = "IPA выбран: \(url.lastPathComponent)"
+            return
+        }
+        let title = info.name.isEmpty ? url.deletingPathExtension().lastPathComponent : info.name
+        let version = info.version.isEmpty ? "" : " · v\(info.version)"
+        if bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !info.identifier.isEmpty {
+            bundleID = info.identifier
+        }
+        status = "IPA: \(title)\(version) · \(info.identifier.isEmpty ? "Bundle ID не найден" : info.identifier)"
+    }
+
+    private func selectP12(_ url: URL) {
+        p12URL = url
+        outputURL = nil
+        UserDefaults.standard.set(url.lastPathComponent, forKey: "signet.activeP12")
+        guard let saved = P12PasswordVault.password(for: url.lastPathComponent),
+              let data = try? Data(contentsOf: url),
+              let identity = try? SignetSigningEngine.validatePKCS12(data, password: saved) else {
+            password = ""
+            status = "Сертификат выбран. Введи пароль P12."
+            error = false
+            return
+        }
+        if identity.certificateExpirationDate <= Date() {
+            status = "Срок действия сертификата истёк."
+            error = true
+            return
+        }
+        password = saved
+        status = "Сертификат: \(identity.subjectCommonName)"
+        error = false
+    }
+
+    private func selectProfile(_ url: URL) {
+        profileURL = url
+        outputURL = nil
+        UserDefaults.standard.set(url.lastPathComponent, forKey: "signet.activeProfile")
+        guard let data = try? Data(contentsOf: url) else {
+            status = "Не удалось прочитать provisioning profile."
+            error = true
+            return
+        }
+        do {
+            let profile = try RorkSigner.decodeProvisioningProfile(data)
+            if profile.isExpired() {
+                status = "Срок действия provisioning profile истёк."
+                error = true
+                return
+            }
+            if !profile.teamIdentifier.isEmpty {
+                status = "Профиль прочитан · Team ID: \(profile.teamIdentifier)"
+            } else {
+                status = "Профиль прочитан."
+            }
+            if let authorized = profile.explicitAuthorizedBundleIdentifier {
+                bundleID = authorized
+            }
+            error = false
+        } catch {
+            status = "Не удалось прочитать provisioning profile: \(error.localizedDescription)"
+            self.error = true
+        }
+    }
+
+    private func stopInstall() {
+        localInstallServer?.stop()
+        localInstallServer = nil
+        if installBackgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(installBackgroundTask)
+            installBackgroundTask = .invalid
+        }
+        status = "Локальная раздача IPA остановлена."
+    }
+
+    private func fileRow(
+        title: String,
+        subtitle: String,
+        icon: String,
+        tint: Color,
+        ready: Bool,
+        saved: [URL],
+        choose: @escaping () -> Void,
+        pick: @escaping (URL) -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: choose) {
+                HStack(spacing: 12) {
+                    SignetRowIcon(name: icon, tint: tint)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(SignetStyle.text)
+                        Text(subtitle).font(.caption).foregroundStyle(SignetStyle.muted).lineLimit(2)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: ready ? "checkmark.circle.fill" : "plus.circle.fill")
+                        .font(.body)
+                        .foregroundStyle(ready ? SignetStyle.green : SignetStyle.muted)
+                }
+            }
+            .buttonStyle(.plain)
+            if !saved.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(saved, id: \.path) { url in
+                            Button { pick(url) } label: {
+                                Text(url.lastPathComponent)
+                                    .font(.caption)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 10).padding(.vertical, 6)
+                                    .background(SignetStyle.surface2, in: Capsule())
+                                    .foregroundStyle(SignetStyle.text)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
     }
 
     private func startDirectInstall() async {
@@ -608,59 +620,6 @@ struct SignerScreen: View {
         }
     }
 
-    private func signingStatusChip(_ title: String, ready: Bool) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: ready ? "checkmark.circle.fill" : "circle.dashed")
-            Text(title)
-        }
-        .font(.system(size: 9, weight: .heavy, design: .monospaced))
-        .foregroundStyle(ready ? SignetStyle.green : SignetStyle.muted)
-        .frame(maxWidth: .infinity).padding(.vertical, 10)
-        .signetGlass(cornerRadius: 11)
-        
-    }
-
-    private func signingFileCard(title: String, subtitle: String, icon: String, ready: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).font(.system(size: 15.3, weight: .semibold))
-                    .foregroundStyle(ready ? SignetStyle.green : SignetStyle.pink)
-                    .frame(width: 43, height: 43)
-                    .background((ready ? SignetStyle.green : SignetStyle.pink).opacity(0.11), in: RoundedRectangle(cornerRadius: 13))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(size: 10.8, weight: .bold)).foregroundStyle(SignetStyle.text)
-                    Text(subtitle).font(.system(size: 10)).foregroundStyle(SignetStyle.muted).lineLimit(2)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: ready ? "checkmark.circle.fill" : "plus.circle.fill")
-                    .font(.system(size: 16.2)).foregroundStyle(ready ? SignetStyle.green : SignetStyle.muted)
-            }
-            .padding(11).signetGlass(cornerRadius: 14)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func sectionLabel(_ value: String) -> some View {
-        Text(value).font(.system(size: 10, weight: .semibold)).tracking(1.1).foregroundStyle(SignetStyle.muted)
-    }
-
-    private func filePickerRow(title: String, subtitle: String, icon: String, ready: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon).font(.system(size: 16.2, weight: .semibold))
-                    .foregroundStyle(ready ? SignetStyle.green : SignetStyle.purple)
-                    .frame(width: 43, height: 43).background((ready ? SignetStyle.green : SignetStyle.purple).opacity(0.13)).clipShape(RoundedRectangle(cornerRadius: 13))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(size: 11.7, weight: .semibold)).foregroundStyle(SignetStyle.text)
-                    Text(subtitle).font(.system(size: 10)).foregroundStyle(SignetStyle.muted).lineLimit(2)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: ready ? "checkmark.circle.fill" : "plus.circle")
-                    .font(.system(size: 17.1)).foregroundStyle(ready ? SignetStyle.green : SignetStyle.muted)
-            }.padding(12).background(SignetStyle.surface2).clipShape(RoundedRectangle(cornerRadius: 15))
-        }.buttonStyle(.plain)
-    }
-
     private func copyIntoSignetFolder(_ source: URL, subfolder: String) -> URL? {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
@@ -703,18 +662,18 @@ struct SignerScreen: View {
                 let profile = try RorkSigner.decodeProvisioningProfile(profileData)
                 let finalBundleValue: String
                 if profile.explicitAuthorizedBundleIdentifier == nil {
-                    let suffix = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8).lowercased()
-                    let candidate = "\(requestedBundleValue).signet\(suffix)"
-                    guard profile.supportsBundleIdentifier(candidate) else {
-                        throw RorkSignError.invalidProvisioningProfile("Профиль не разрешает уникальный Bundle ID \(candidate). Проверь wildcard-разрешения профиля.")
+                    // A wildcard profile authorizes the bundle as-is; keep the
+                    // requested identifier so the signed app keeps its own ID.
+                    guard profile.supportsBundleIdentifier(requestedBundleValue) else {
+                        throw RorkSignError.invalidProvisioningProfile("Профиль не разрешает Bundle ID \(requestedBundleValue). Проверь wildcard-разрешения профиля.")
                     }
-                    finalBundleValue = candidate
+                    finalBundleValue = requestedBundleValue
                 } else {
                     finalBundleValue = requestedBundleValue
                 }
                 DispatchQueue.main.async {
                     signingProgress = 0.12
-                    status = "Подготавливаю IPA и уникальный Bundle ID…"
+                    status = "Распаковываю IPA и подготавливаю Bundle ID…"
                     signedBundleID = finalBundleValue
                 }
                 DispatchQueue.main.async {
@@ -732,6 +691,10 @@ struct SignerScreen: View {
                     weakTweaks: weakMode,
                     editOptions: editOptions
                 )
+                DispatchQueue.main.async {
+                    signingProgress = 0.9
+                    status = "Собираю IPA…"
+                }
                 DispatchQueue.main.async {
                     signingProgress = 1
                     busy = false

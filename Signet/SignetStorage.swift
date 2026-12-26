@@ -22,6 +22,12 @@ enum SignetStorage {
         }
     }
 
+    static func contents(of folderName: String) -> [URL] {
+        let folder = folder(folderName)
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []
+        return files.sorted { $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
     static func storedFile(named name: String, in folderName: String) -> URL {
         let modern = folder(folderName).appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: modern.path) { return modern }

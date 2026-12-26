@@ -28,8 +28,16 @@ final class GitHubCatalog: ObservableObject {
             message = "Введи ссылку на github.com/owner/repo или raw JSON."
             return
         }
-        if !sources.contains(url.absoluteString) { sources.append(url.absoluteString) }
-        message = "Источник сохранён. Нажми «Загрузить каталог»."
+        if !sources.contains(url.absoluteString) {
+            objectWillChange.send()
+            sources.append(url.absoluteString)
+        }
+        message = "Источник сохранён. Нажми «Обновить каталоги»."
+    }
+
+    func remove(_ source: String) {
+        objectWillChange.send()
+        sources = sources.filter { $0 != source }
     }
 
     func loadAll() async {
