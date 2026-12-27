@@ -11,11 +11,16 @@ enum SignetStyle {
     static let line = Color(uiColor: .separator)
     static let text = Color(uiColor: .label)
     static let muted = Color(uiColor: .secondaryLabel)
-    static let purple = Color(uiColor: .systemBlue)
-    static let pink = Color(uiColor: .systemIndigo)
+    static let purple = Color(red: 0.95, green: 0.16, blue: 0.19)
+    static let pink = Color(red: 0.86, green: 0.09, blue: 0.30)
     static let green = Color(uiColor: .systemGreen)
     static let amber = Color(uiColor: .systemOrange)
     static let red = Color(uiColor: .systemRed)
+    static let accentGradient = LinearGradient(
+        colors: [purple, pink],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
 }
 
 extension Color {
@@ -78,16 +83,43 @@ struct SignetPrimaryButtonStyle: ButtonStyle {
             .padding(.vertical, 15)
             .background(
                 LinearGradient(
-                    colors: [SignetStyle.purple, SignetStyle.pink],
+                    colors: [
+                        SignetStyle.purple.opacity(configuration.isPressed ? 0.82 : 1),
+                        SignetStyle.pink.opacity(configuration.isPressed ? 0.82 : 1)
+                    ],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
-                )
-                .opacity(configuration.isPressed ? 0.82 : 1),
+                ),
                 in: RoundedRectangle(cornerRadius: 15, style: .continuous)
             )
             .shadow(color: SignetStyle.purple.opacity(configuration.isPressed ? 0.1 : 0.35), radius: 10, y: 4)
             .scaleEffect(configuration.isPressed ? 0.985 : 1)
             .animation(.easeOut(duration: 0.18), value: configuration.isPressed)
+    }
+}
+
+struct SignetHeroBanner: View {
+    let icon: String
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(SignetStyle.accentGradient)
+                    .frame(width: 52, height: 52)
+                Image(systemName: icon)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.white)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.headline).foregroundStyle(SignetStyle.text).lineLimit(1)
+                Text(subtitle).font(.caption).foregroundStyle(SignetStyle.muted).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+        }
+        .padding(.vertical, 6)
     }
 }
 
@@ -181,6 +213,9 @@ struct Certs: View {
     var body: some View {
         List {
             Section {
+                SignetHeroBanner(icon: "checkmark.seal.fill", title: "Сертификаты и профили", subtitle: "P12 и .mobileprovision хранятся на устройстве")
+            }
+            Section {
                 Button { showImport = true } label: {
                     Label("Импортировать .p12 или .mobileprovision", systemImage: "plus.circle.fill")
                 }
@@ -214,6 +249,7 @@ struct Certs: View {
         .scrollContentBackground(.hidden)
         .background(SignetStyle.background)
         .navigationTitle("Сертификаты")
+        .tint(SignetStyle.purple)
         .onAppear(perform: reload)
         .background {
             SignetDocumentPicker(isPresented: $showImport, allowedContentTypes: [.item], allowsMultipleSelection: true) { urls in
@@ -504,6 +540,9 @@ struct Sources: View {
 
     var body: some View {
         List {
+            Section {
+                SignetHeroBanner(icon: "square.grid.2x2.fill", title: "Каталоги IPA", subtitle: "GitHub-источники приложений")
+            }
             Section("Новый источник") {
                 TextField("https://github.com/owner/repo", text: $input)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -572,15 +611,25 @@ struct Sources: View {
         .scrollContentBackground(.hidden)
         .background(SignetStyle.background)
         .navigationTitle("Каталог")
+        .tint(SignetStyle.purple)
         .onAppear { catalog.refreshDownloads() }
     }
 }
 
 struct Library: View {
     @State private var files: [URL] = []
+    @State private var showImport = false
 
     var body: some View {
         List {
+            Section {
+                SignetHeroBanner(icon: "square.stack.3d.up.fill", title: "Библиотека и IPA редактор", subtitle: "Открой IPA, чтобы распаковать, изменить и упаковать заново")
+            }
+            Section {
+                Button { showImport = true } label: {
+                    Label("Добавить IPA", systemImage: "plus.circle.fill")
+                }
+            }
             if files.isEmpty {
                 Section {
                     VStack(spacing: 8) {
@@ -593,13 +642,15 @@ struct Library: View {
             } else {
                 Section("IPA файлы") {
                     ForEach(files, id: \.path) { file in
-                        HStack(spacing: 12) {
-                            SignetRowIcon(name: "app.dashed", tint: SignetStyle.purple)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(file.lastPathComponent).font(.subheadline.weight(.semibold)).foregroundStyle(SignetStyle.text).lineLimit(2)
-                                Text(signetSize(file)).font(.caption).foregroundStyle(SignetStyle.muted)
+                        NavigationLink(value: file) {
+                            HStack(spacing: 12) {
+                                SignetRowIcon(name: "app.dashed", tint: SignetStyle.purple)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(file.lastPathComponent).font(.subheadline.weight(.semibold)).foregroundStyle(SignetStyle.text).lineLimit(2)
+                                    Text(signetSize(file)).font(.caption).foregroundStyle(SignetStyle.muted)
+                                }
+                                Spacer(minLength: 8)
                             }
-                            Spacer(minLength: 8)
                         }
                     }
                 }
@@ -609,7 +660,27 @@ struct Library: View {
         .scrollContentBackground(.hidden)
         .background(SignetStyle.background)
         .navigationTitle("Библиотека")
+        .navigationDestination(for: URL.self) { url in
+            IPAToolsScreen(ipaURL: url)
+        }
+        .tint(SignetStyle.purple)
         .onAppear(perform: refresh)
+        .background {
+            SignetDocumentPicker(isPresented: $showImport, allowedContentTypes: [.ipaArchive, .archive, .item], allowsMultipleSelection: false) { urls in
+                guard let url = urls.first else { return }
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    try SignetStorage.ensureStructure()
+                    let destination = SignetStorage.folder(SignetStorage.unsignedApps).appendingPathComponent(url.lastPathComponent)
+                    if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
+                    try FileManager.default.copyItem(at: url, to: destination)
+                    refresh()
+                } catch {
+                    // Ignore failed imports; the list simply stays unchanged.
+                }
+            }
+        }
     }
 
     private func refresh() {

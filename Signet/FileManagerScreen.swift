@@ -28,6 +28,9 @@ struct FileManagerScreen: View {
 
     var body: some View {
         List {
+            Section {
+                SignetHeroBanner(icon: "folder.fill", title: "Файлы Signet", subtitle: "SignetFolder на устройстве")
+            }
             if visibleEntries.isEmpty {
                 Section {
                     VStack(spacing: 8) {
@@ -67,6 +70,7 @@ struct FileManagerScreen: View {
         .scrollContentBackground(.hidden)
         .background(SignetStyle.background)
         .searchable(text: $search, prompt: "Поиск")
+        .tint(SignetStyle.purple)
         .navigationTitle(directory.standardizedFileURL == root.standardizedFileURL ? "Файлы" : directory.lastPathComponent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

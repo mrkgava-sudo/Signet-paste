@@ -395,6 +395,7 @@ struct SignerScreen: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(SignetStyle.background)
+        .tint(SignetStyle.purple)
         .navigationTitle("Подпись")
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
