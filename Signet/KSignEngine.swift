@@ -200,15 +200,14 @@ struct KSignIPA {
     }
 }
 
-/// KSign-style inside-out signing on top of the RorkSign engine.
+/// KSign-style inside-out signing on top of the RorkSign primitives.
 enum KSignSigner {
     static func signAll(
         in ipa: KSignIPA,
         bundleIdentifier: String,
-        p12Data: Data,
-        password: String,
         profileData: Data,
         profile: ProvisioningProfile,
+        identity: SigningIdentity,
         tweakURLs: [URL],
         weakTweaks: Bool
     ) throws {
@@ -217,38 +216,161 @@ enum KSignSigner {
         if originalIdentifier != bundleIdentifier {
             try rewriteIdentifiers(root: rootApp, oldRoot: originalIdentifier, newRoot: bundleIdentifier)
         }
+        try injectTweaks(tweakURLs, weakTweaks: weakTweaks, into: rootApp)
+        try signBundle(at: rootApp, identity: identity, profile: profile, profileData: profileData)
+    }
 
-        let injections = tweakURLs.map {
-            BundleDylibInjection(sourceURL: $0, installName: "@executable_path/\($0.lastPathComponent)", weak: weakTweaks)
+    private static func signBundle(
+        at bundle: URL,
+        identity: SigningIdentity,
+        profile: ProvisioningProfile,
+        profileData: Data
+    ) throws {
+        let fm = FileManager.default
+        let ext = bundle.pathExtension.lowercased()
+        let provisioned = ext == "app" || ext == "appex"
+        let identifier = (try? readBundleIdentifier(at: bundle)) ?? bundle.deletingPathExtension().lastPathComponent
+
+        for nested in try nestedBundles(in: bundle) {
+            try signBundle(at: nested, identity: identity, profile: profile, profileData: profileData)
         }
 
-        // Nested extensions and Watch apps get the same profile only when it
-        // actually authorizes their (rebased) identifier; otherwise they are
-        // signed as plain code instead of failing the whole pass.
-        var nestedProfiles: [String: Data] = [:]
-        for bundle in try nestedBundles(in: rootApp) {
-            let ext = bundle.pathExtension.lowercased()
-            guard ext == "app" || ext == "appex" else { continue }
-            guard let identifier = try? readBundleIdentifier(at: bundle), profile.supportsBundleIdentifier(identifier) else { continue }
-            nestedProfiles[identifier] = profileData
+        let mainExecutable = executableURL(for: bundle)
+        try signLooseCode(in: bundle, excluding: mainExecutable, identity: identity)
+
+        if provisioned {
+            let profileURL = bundle.appendingPathComponent("embedded.mobileprovision")
+            try profileData.write(to: profileURL, options: .atomic)
         }
 
-        let options = BundleSigningOptions(
-            defaultEntitlementsXML: "",
-            rootProvisioningProfile: profileData,
-            entitlementsByBundleIdentifier: [:],
-            provisioningProfilesByBundleIdentifier: nestedProfiles,
-            embedProvisioningProfiles: true,
-            codeDirectoryHashingMode: .compatible,
-            dylibInjections: injections
+        let sealedURL = try RorkSigner.sealBundleResources(at: bundle)
+        let codeResources = (try? Data(contentsOf: sealedURL)) ?? Data()
+
+        guard let executable = mainExecutable, fm.fileExists(atPath: executable.path) else { return }
+        let infoPlistData = (try? Data(contentsOf: bundle.appendingPathComponent("Info.plist"))) ?? Data()
+        let executableData = try Data(contentsOf: executable)
+        let entitlements = provisioned ? entitlementsXML(from: profile, bundleIdentifier: identifier) : ""
+        let signed = try RorkSigner.signMachOWithIdentity(
+            executableData,
+            bundleIdentifier: identifier,
+            identity: identity,
+            entitlementsXML: entitlements,
+            infoPlist: infoPlistData,
+            resourceDirectory: codeResources,
+            codeDirectoryHashingMode: .compatible
         )
-        _ = try RorkSigner.signBundleWithCredential(
-            at: rootApp,
-            provisioningProfileData: profileData,
-            credentialData: p12Data,
-            password: password,
-            options: options
-        )
+        try writeSigned(signed, to: executable)
+    }
+
+    private static func signLooseCode(in bundle: URL, excluding mainExecutable: URL?, identity: SigningIdentity) throws {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: bundle, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles]) else { return }
+        for case let url as URL in enumerator {
+            let values = try? url.resourceValues(forKeys: [.isDirectoryKey])
+            if values?.isDirectory == true {
+                let name = url.lastPathComponent
+                let ext = url.pathExtension.lowercased()
+                if name == "_CodeSignature" || name == "SC_Info" || name.hasSuffix(".dSYM") || ["app", "appex", "framework", "bundle", "xctest", "xpc"].contains(ext) {
+                    enumerator.skipDescendants()
+                }
+                continue
+            }
+            if let mainExecutable, url.standardizedFileURL == mainExecutable.standardizedFileURL { continue }
+            guard isMachO(url), let data = try? Data(contentsOf: url) else { continue }
+            let signed = try RorkSigner.signMachOWithIdentity(
+                data,
+                bundleIdentifier: sanitizedIdentifier(url.lastPathComponent),
+                identity: identity,
+                entitlementsXML: "",
+                infoPlist: Data(),
+                resourceDirectory: Data(),
+                codeDirectoryHashingMode: .compatible
+            )
+            try writeSigned(signed, to: url)
+        }
+    }
+
+    private static func injectTweaks(_ tweaks: [URL], weakTweaks: Bool, into app: URL) throws {
+        guard !tweaks.isEmpty, let executable = executableURL(for: app) else { return }
+        let fm = FileManager.default
+        var data = try Data(contentsOf: executable)
+        for tweak in tweaks {
+            let name = tweak.lastPathComponent
+            guard tweak.pathExtension.lowercased() == "dylib", !name.isEmpty, !name.contains("/"), !name.contains("\\") else { continue }
+            let destination = app.appendingPathComponent(name)
+            if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+            try fm.copyItem(at: tweak, to: destination)
+            data = try RorkSigner.injectDylibLoadCommand(into: data, path: "@executable_path/\(name)", weak: weakTweaks)
+        }
+        try writeSigned(data, to: executable)
+    }
+
+    private static func writeSigned(_ data: Data, to url: URL) throws {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        try data.write(to: url, options: .atomic)
+        if let permissions = attributes?[.posixPermissions] {
+            try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path)
+        }
+    }
+
+    private static func executableURL(for bundle: URL) -> URL? {
+        let infoURL = bundle.appendingPathComponent("Info.plist")
+        guard let data = try? Data(contentsOf: infoURL),
+              let plist = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
+              let name = plist["CFBundleExecutable"] as? String,
+              !name.isEmpty, !name.contains("/"), !name.contains("\\") else { return nil }
+        let url = bundle.appendingPathComponent(name)
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+
+    private static func isMachO(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        guard let data = try? handle.read(upToCount: 4), data.count == 4 else { return false }
+        let bytes = [UInt8](data)
+        return bytes == [0xce, 0xfa, 0xed, 0xfe]
+            || bytes == [0xcf, 0xfa, 0xed, 0xfe]
+            || bytes == [0xfe, 0xed, 0xfa, 0xce]
+            || bytes == [0xfe, 0xed, 0xfa, 0xcf]
+            || bytes == [0xca, 0xfe, 0xba, 0xbe]
+            || bytes == [0xca, 0xfe, 0xba, 0xbf]
+            || bytes == [0xbe, 0xba, 0xfe, 0xca]
+            || bytes == [0xbf, 0xba, 0xfe, 0xca]
+    }
+
+    private static func sanitizedIdentifier(_ name: String) -> String {
+        let scalars = name.unicodeScalars.map { scalar -> Character in
+            if CharacterSet.alphanumerics.contains(scalar) || scalar == "." || scalar == "-" || scalar == "_" {
+                return Character(scalar)
+            }
+            return "."
+        }
+        let cleaned = String(scalars).split(separator: ".", omittingEmptySubsequences: true).joined(separator: ".")
+        return cleaned.isEmpty ? "code" : cleaned
+    }
+
+    private static func entitlementsXML(from profile: ProvisioningProfile, bundleIdentifier: String) -> String {
+        guard let data = profile.entitlementsXML.data(using: .utf8),
+              let plist = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any] else {
+            return ""
+        }
+        let expanded = replacingWildcards(plist, bundleIdentifier: bundleIdentifier)
+        guard let output = try? PropertyListSerialization.data(fromPropertyList: expanded, format: .xml, options: 0),
+              let xml = String(data: output, encoding: .utf8) else { return "" }
+        return xml
+    }
+
+    private static func replacingWildcards(_ value: Any, bundleIdentifier: String) -> Any {
+        if let string = value as? String {
+            return string.replacingOccurrences(of: "*", with: bundleIdentifier)
+        }
+        if let array = value as? [Any] {
+            return array.map { replacingWildcards($0, bundleIdentifier: bundleIdentifier) }
+        }
+        if let dictionary = value as? [String: Any] {
+            return dictionary.mapValues { replacingWildcards($0, bundleIdentifier: bundleIdentifier) }
+        }
+        return value
     }
 
     static func readBundleIdentifier(at bundle: URL) throws -> String {

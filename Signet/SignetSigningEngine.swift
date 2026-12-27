@@ -63,11 +63,6 @@ enum SignetSigningEngine {
         guard identity.certificateExpirationDate > Date() else {
             throw RorkSignError.invalidSigningIdentity("Срок действия сертификата истёк.")
         }
-        guard profile.supportsBundleIdentifier(bundleIdentifier) else {
-            throw RorkSignError.invalidProvisioningProfile(
-                "Профиль с фиксированным App ID (\(profile.authorizedBundleIdentifier ?? "не указан")) не разрешает Bundle ID \(bundleIdentifier). Подставь Bundle ID профиля или используй wildcard-профиль (*)."
-            )
-        }
         if FileManager.default.fileExists(atPath: outputURL.path) {
             try FileManager.default.removeItem(at: outputURL)
         }
@@ -80,10 +75,9 @@ enum SignetSigningEngine {
         try KSignSigner.signAll(
             in: ipa,
             bundleIdentifier: bundleIdentifier,
-            p12Data: p12Data,
-            password: password,
             profileData: profileData,
             profile: profile,
+            identity: identity,
             tweakURLs: tweakURLs,
             weakTweaks: weakTweaks
         )
@@ -205,9 +199,9 @@ struct SignerScreen: View {
                 )
                 if !profilePattern.isEmpty {
                     if let explicit = profileExplicitID {
-                        Text("Фиксированный App ID: \(explicit). Все приложения с этим профилем получат этот Bundle ID и будут заменять друг друга. Для разных приложений нужен wildcard-профиль (например app.team.*).")
+                        Text("App ID профиля: \(explicit) (фиксированный). Bundle ID берётся из IPA — приложения устанавливаются раздельно.")
                             .font(.caption)
-                            .foregroundStyle(SignetStyle.amber)
+                            .foregroundStyle(SignetStyle.muted)
                     } else if profilePattern == "*" {
                         Text("Wildcard App ID (*) — подходит для любого Bundle ID, приложения устанавливаются рядом.")
                             .font(.caption)
@@ -230,25 +224,7 @@ struct SignerScreen: View {
             } header: {
                 Text("Bundle ID")
             } footer: {
-                VStack(alignment: .leading, spacing: 6) {
-                    if bundleIDMismatch {
-                        Text("Профиль с фиксированным App ID не разрешает этот Bundle ID (\(profilePattern)).")
-                            .foregroundStyle(SignetStyle.red)
-                        if let explicit = profileExplicitID {
-                            Button("Подставить Bundle ID профиля: \(explicit)") {
-                                bundleID = explicit
-                            }
-                            .font(.footnote.weight(.semibold))
-                            .buttonStyle(.borderless)
-                        }
-                    } else if let explicit = profileExplicitID, explicit == bundleID.trimmingCharacters(in: .whitespacesAndNewlines) {
-                        Text(ipaBundleID.isEmpty || ipaBundleID == explicit
-                             ? "Bundle ID взят из профиля."
-                             : "Bundle ID взят из профиля. Bundle ID IPA: \(ipaBundleID).")
-                    } else {
-                        Text("Определяется автоматически из Info.plist выбранного IPA. Можно изменить вручную.")
-                    }
-                }
+                Text("Определяется из Info.plist выбранного IPA. Можно изменить вручную.")
             }
 
             Section {
@@ -416,16 +392,6 @@ struct SignerScreen: View {
         ipaURL != nil && p12URL != nil && profileURL != nil && !password.isEmpty && !bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private var bundleIDMismatch: Bool {
-        let id = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !id.isEmpty, !profilePattern.isEmpty else { return false }
-        if profilePattern == "*" || profilePattern == id { return false }
-        if profilePattern.hasSuffix(".*") {
-            return !id.hasPrefix(String(profilePattern.dropLast(2)) + ".")
-        }
-        return true
-    }
-
     private var stateColor: Color {
         if busy { return SignetStyle.purple }
         if error { return SignetStyle.red }
@@ -512,7 +478,7 @@ struct SignerScreen: View {
         ipaDetails = "\(title)\(version)" + (info.identifier.isEmpty ? "" : " · \(info.identifier)")
         if !info.identifier.isEmpty {
             ipaBundleID = info.identifier
-            bundleID = profileExplicitID ?? info.identifier
+            bundleID = info.identifier
         }
         status = "IPA: \(title)\(version) · \(info.identifier.isEmpty ? "Bundle ID не найден" : info.identifier)"
     }
@@ -562,10 +528,8 @@ struct SignerScreen: View {
             }
             profilePattern = profile.authorizedBundleIdentifier ?? ""
             profileExplicitID = profile.explicitAuthorizedBundleIdentifier
-            if let explicit = profileExplicitID {
-                bundleID = explicit
-            } else if !ipaBundleID.isEmpty, profile.supportsBundleIdentifier(ipaBundleID) {
-                bundleID = ipaBundleID
+            if bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                bundleID = ipaBundleID.isEmpty ? (profileExplicitID ?? "") : ipaBundleID
             }
             error = false
         } catch {
@@ -746,10 +710,10 @@ struct SignerScreen: View {
                 profileURL = url
                 profilePattern = profile.authorizedBundleIdentifier ?? ""
                 profileExplicitID = profile.explicitAuthorizedBundleIdentifier
-                if let explicit = profileExplicitID {
-                    bundleID = explicit
-                } else if !ipaBundleID.isEmpty, profile.supportsBundleIdentifier(ipaBundleID) {
+                if !ipaBundleID.isEmpty {
                     bundleID = ipaBundleID
+                } else if bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, let explicit = profileExplicitID {
+                    bundleID = explicit
                 }
             } else {
                 issues.append("Сохранённый provisioning profile отсутствует или истёк")
@@ -808,11 +772,6 @@ struct SignerScreen: View {
                 try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
                 let p12 = try Data(contentsOf: p12URL)
                 let profileData = try Data(contentsOf: profileURL)
-                let profile = try RorkSigner.decodeProvisioningProfile(profileData)
-                if profile.explicitAuthorizedBundleIdentifier == nil,
-                   !profile.supportsBundleIdentifier(requestedBundleValue) {
-                    throw RorkSignError.invalidProvisioningProfile("Профиль не разрешает Bundle ID \(requestedBundleValue). Подставь Bundle ID профиля или используй wildcard-профиль (*).")
-                }
                 DispatchQueue.main.async {
                     signedBundleID = requestedBundleValue
                 }
