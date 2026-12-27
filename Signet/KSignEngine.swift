@@ -195,6 +195,14 @@ struct KSignIPA {
             plist["UIFileSharingEnabled"] = true
             plist["LSSupportsOpeningDocumentsInPlace"] = true
         }
+        if let name = options.displayName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            plist["CFBundleDisplayName"] = name
+            plist["CFBundleName"] = name
+        }
+        if let version = options.bundleVersion?.trimmingCharacters(in: .whitespacesAndNewlines), !version.isEmpty {
+            plist["CFBundleShortVersionString"] = version
+            plist["CFBundleVersion"] = version
+        }
         let output = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         try output.write(to: plistURL, options: .atomic)
     }
@@ -209,7 +217,8 @@ enum KSignSigner {
         profile: ProvisioningProfile,
         identity: SigningIdentity,
         tweakURLs: [URL],
-        weakTweaks: Bool
+        weakTweaks: Bool,
+        rootEntitlementsXML: String? = nil
     ) throws {
         let rootApp = try ipa.primaryApp()
         let originalIdentifier = try readBundleIdentifier(at: rootApp)
@@ -217,14 +226,23 @@ enum KSignSigner {
             try rewriteIdentifiers(root: rootApp, oldRoot: originalIdentifier, newRoot: bundleIdentifier)
         }
         try injectTweaks(tweakURLs, weakTweaks: weakTweaks, into: rootApp)
-        try signBundle(at: rootApp, identity: identity, profile: profile, profileData: profileData)
+        try signBundle(
+            at: rootApp,
+            isRoot: true,
+            identity: identity,
+            profile: profile,
+            profileData: profileData,
+            rootEntitlementsXML: rootEntitlementsXML
+        )
     }
 
     private static func signBundle(
         at bundle: URL,
+        isRoot: Bool,
         identity: SigningIdentity,
         profile: ProvisioningProfile,
-        profileData: Data
+        profileData: Data,
+        rootEntitlementsXML: String?
     ) throws {
         let fm = FileManager.default
         let ext = bundle.pathExtension.lowercased()
@@ -232,7 +250,14 @@ enum KSignSigner {
         let identifier = (try? readBundleIdentifier(at: bundle)) ?? bundle.deletingPathExtension().lastPathComponent
 
         for nested in try nestedBundles(in: bundle) {
-            try signBundle(at: nested, identity: identity, profile: profile, profileData: profileData)
+            try signBundle(
+                at: nested,
+                isRoot: false,
+                identity: identity,
+                profile: profile,
+                profileData: profileData,
+                rootEntitlementsXML: rootEntitlementsXML
+            )
         }
 
         let mainExecutable = executableURL(for: bundle)
@@ -249,7 +274,16 @@ enum KSignSigner {
         guard let executable = mainExecutable, fm.fileExists(atPath: executable.path) else { return }
         let infoPlistData = (try? Data(contentsOf: bundle.appendingPathComponent("Info.plist"))) ?? Data()
         let executableData = try Data(contentsOf: executable)
-        let entitlements = provisioned ? entitlementsXML(from: profile, bundleIdentifier: identifier) : ""
+        let entitlements: String
+        if provisioned {
+            if isRoot, let custom = rootEntitlementsXML?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+                entitlements = custom
+            } else {
+                entitlements = entitlementsXML(from: profile, bundleIdentifier: identifier)
+            }
+        } else {
+            entitlements = ""
+        }
         let signed = try RorkSigner.signMachOWithIdentity(
             executableData,
             bundleIdentifier: identifier,
@@ -349,7 +383,7 @@ enum KSignSigner {
         return cleaned.isEmpty ? "code" : cleaned
     }
 
-    private static func entitlementsXML(from profile: ProvisioningProfile, bundleIdentifier: String) -> String {
+    static func entitlementsXML(from profile: ProvisioningProfile, bundleIdentifier: String) -> String {
         guard let data = profile.entitlementsXML.data(using: .utf8),
               let plist = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any] else {
             return ""

@@ -15,6 +15,8 @@ struct IPAEditOptions {
     var removeSupportedDevices = false
     var removeURLSchemes = false
     var enableFileAccess = false
+    var displayName: String? = nil
+    var bundleVersion: String? = nil
 }
 
 enum SignetSigningEngine {
@@ -48,6 +50,7 @@ enum SignetSigningEngine {
         tweakURLs: [URL] = [],
         weakTweaks: Bool = false,
         editOptions: IPAEditOptions = IPAEditOptions(),
+        customEntitlementsXML: String? = nil,
         progress: (Double, String, Bool) -> Void = { _, _, _ in }
     ) throws {
         progress(0.02, "Проверяю сертификат и профиль…", false)
@@ -79,7 +82,8 @@ enum SignetSigningEngine {
             profile: profile,
             identity: identity,
             tweakURLs: tweakURLs,
-            weakTweaks: weakTweaks
+            weakTweaks: weakTweaks,
+            rootEntitlementsXML: customEntitlementsXML
         )
         progress(0.82, "Собираю IPA…", false)
         try KSignIPA.pack(ipa, to: outputURL) { fraction, message in
@@ -134,11 +138,45 @@ struct SignerScreen: View {
     @State private var savedIPAs: [URL] = []
     @State private var savedP12s: [URL] = []
     @State private var savedProfiles: [URL] = []
+    @AppStorage("signet.autoInstall") private var autoInstall = true
+    @State private var showEntitlements = false
+    @State private var entitlementsOverride: String?
+    @State private var ipaName = ""
+    @State private var ipaVersion = ""
+    @State private var customName = ""
+    @State private var customVersion = ""
 
     private var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
     var body: some View {
         List {
+            Section {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .fill(LinearGradient(colors: [SignetStyle.purple, SignetStyle.pink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                            .frame(width: 54, height: 54)
+                        Image(systemName: "app.dashed")
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(heroTitle).font(.headline).foregroundStyle(SignetStyle.text).lineLimit(1)
+                        Text(bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Bundle ID не определён" : bundleID)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(SignetStyle.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if !busy, !error, outputURL != nil {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.title3)
+                            .foregroundStyle(SignetStyle.green)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+
             Section {
                 fileRow(
                     title: "Исходный IPA",
@@ -150,8 +188,16 @@ struct SignerScreen: View {
                     choose: { showIPA = true },
                     pick: { url in selectIPA(url) }
                 )
+                if ipaURL != nil {
+                    TextField("Название приложения", text: $customName)
+                    TextField("Версия", text: $customVersion)
+                }
             } header: {
                 Text("Приложение")
+            } footer: {
+                if ipaURL != nil {
+                    Text("Название и версия меняются при подписи. Оставь как в IPA, если менять не нужно.")
+                }
             }
 
             Section {
@@ -228,6 +274,27 @@ struct SignerScreen: View {
             }
 
             Section {
+                Button { showEntitlements = true } label: {
+                    Label(
+                        entitlementsOverride == nil ? "Редактировать entitlements" : "Entitlements изменены вручную",
+                        systemImage: "checklist"
+                    )
+                }
+                .disabled(profileURL == nil)
+                if entitlementsOverride != nil {
+                    Button(role: .destructive) {
+                        entitlementsOverride = nil
+                    } label: {
+                        Label("Сбросить к профилю", systemImage: "arrow.uturn.backward")
+                    }
+                }
+            } header: {
+                Text("Entitlements")
+            } footer: {
+                Text(profileURL == nil ? "Сначала выбери provisioning profile." : "По умолчанию берутся из профиля. Здесь их можно настроить вручную перед подписью.")
+            }
+
+            Section {
                 Button { showTweaks = true } label: {
                     Label("Добавить .dylib твики", systemImage: "puzzlepiece.extension.fill")
                 }
@@ -258,6 +325,15 @@ struct SignerScreen: View {
                 Toggle("Включить доступ к файлам", isOn: $enableFileAccess)
             }
             .font(.subheadline)
+
+            Section {
+                Toggle("Устанавливать сразу после подписи", isOn: $autoInstall)
+                    .tint(SignetStyle.purple)
+            } header: {
+                Text("Установка")
+            } footer: {
+                Text("После подписи Signet сразу откроет системную установку iOS (itms-services).")
+            }
 
             Section {
                 Button(action: startSigning) {
@@ -330,6 +406,11 @@ struct SignerScreen: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showEntitlements) {
+            EntitlementsEditorSheet(profileURL: profileURL, bundleID: bundleID, customXML: $entitlementsOverride)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
         .background {
             SignetDocumentPicker(isPresented: $showIPA, allowedContentTypes: [.ipaArchive, .archive, .item], allowsMultipleSelection: false) { urls in
                 if let url = urls.first {
@@ -390,6 +471,13 @@ struct SignerScreen: View {
 
     private var canSign: Bool {
         ipaURL != nil && p12URL != nil && profileURL != nil && !password.isEmpty && !bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var heroTitle: String {
+        let name = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !name.isEmpty { return name }
+        if !ipaName.isEmpty { return ipaName }
+        return ipaURL == nil ? "Приложение не выбрано" : "IPA"
     }
 
     private var stateColor: Color {
@@ -475,6 +563,11 @@ struct SignerScreen: View {
         }
         let title = info.name.isEmpty ? url.deletingPathExtension().lastPathComponent : info.name
         let version = info.version.isEmpty ? "" : " · v\(info.version)"
+        ipaName = title
+        ipaVersion = info.version
+        customName = title
+        customVersion = info.version
+        entitlementsOverride = nil
         ipaDetails = "\(title)\(version)" + (info.identifier.isEmpty ? "" : " · \(info.identifier)")
         if !info.identifier.isEmpty {
             ipaBundleID = info.identifier
@@ -528,6 +621,7 @@ struct SignerScreen: View {
             }
             profilePattern = profile.authorizedBundleIdentifier ?? ""
             profileExplicitID = profile.explicitAuthorizedBundleIdentifier
+            entitlementsOverride = nil
             if bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 bundleID = ipaBundleID.isEmpty ? (profileExplicitID ?? "") : ipaBundleID
             }
@@ -594,8 +688,8 @@ struct SignerScreen: View {
         }
     }
 
-    private func startDirectInstall() async {
-        guard let outputURL else { return }
+    private func startDirectInstall(fileURL: URL? = nil) async {
+        guard let target = fileURL ?? outputURL else { return }
         installing = true
         error = false
         status = "Запускаю локальную раздачу IPA…"
@@ -603,7 +697,7 @@ struct SignerScreen: View {
         localInstallServer = nil
         let server = SignetLocalInstallServer()
         do {
-            let packageURL = try server.start(ipa: outputURL)
+            let packageURL = try server.start(ipa: target)
             localInstallServer = server
             installBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Signet OTA install") {
                 server.stop()
@@ -617,7 +711,7 @@ struct SignerScreen: View {
             }
             components.queryItems = [
                 URLQueryItem(name: "bundleid", value: signedBundleID ?? bundleID),
-                URLQueryItem(name: "name", value: outputURL.deletingPathExtension().lastPathComponent),
+                URLQueryItem(name: "name", value: target.deletingPathExtension().lastPathComponent),
                 URLQueryItem(name: "version", value: "1.0"),
                 URLQueryItem(name: "fetchurl", value: packageURL)
             ]
@@ -676,6 +770,10 @@ struct SignerScreen: View {
                 if let info = KSignIPA.inspect(url) {
                     let title = info.name.isEmpty ? url.deletingPathExtension().lastPathComponent : info.name
                     let version = info.version.isEmpty ? "" : " · v\(info.version)"
+                    ipaName = title
+                    ipaVersion = info.version
+                    customName = title
+                    customVersion = info.version
                     ipaDetails = "\(title)\(version)" + (info.identifier.isEmpty ? "" : " · \(info.identifier)")
                     if !info.identifier.isEmpty {
                         ipaBundleID = info.identifier
@@ -763,7 +861,20 @@ struct SignerScreen: View {
         let requestedBundleValue = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedTweaks = tweakURLs
         let weakMode = weakTweaks
-        let editOptions = IPAEditOptions(removeAppPlugins: removeAppPlugins, removeWatchPlugins: removeWatchPlugins, lowerMinimumIOS: lowerMinimumIOS, removeSupportedDevices: removeSupportedDevices, removeURLSchemes: removeURLSchemes, enableFileAccess: enableFileAccess)
+        let nameValue = customName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let versionValue = customVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let editOptions = IPAEditOptions(
+            removeAppPlugins: removeAppPlugins,
+            removeWatchPlugins: removeWatchPlugins,
+            lowerMinimumIOS: lowerMinimumIOS,
+            removeSupportedDevices: removeSupportedDevices,
+            removeURLSchemes: removeURLSchemes,
+            enableFileAccess: enableFileAccess,
+            displayName: nameValue.isEmpty || nameValue == ipaName ? nil : nameValue,
+            bundleVersion: versionValue.isEmpty || versionValue == ipaVersion ? nil : versionValue
+        )
+        let customEntitlements = entitlementsOverride
+        let shouldAutoInstall = autoInstall
         let outputFolder = SignetStorage.folder(SignetStorage.signedApps)
         let output = outputFolder.appendingPathComponent(ipaURL.deletingPathExtension().lastPathComponent + "-signed.ipa")
         Task.detached(priority: .userInitiated) {
@@ -785,6 +896,7 @@ struct SignerScreen: View {
                     tweakURLs: selectedTweaks,
                     weakTweaks: weakMode,
                     editOptions: editOptions,
+                    customEntitlementsXML: customEntitlements,
                     progress: { fraction, message, isIndeterminate in
                         DispatchQueue.main.async {
                             progress = fraction
@@ -803,6 +915,9 @@ struct SignerScreen: View {
                     outputURL = output
                     status = "Подпись завершена. IPA готова к локальной OTA-установке. Bundle ID: \(requestedBundleValue)"
                     error = false
+                    if shouldAutoInstall {
+                        Task { await startDirectInstall(fileURL: output) }
+                    }
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -818,6 +933,91 @@ struct SignerScreen: View {
 }
 
 
+
+/// Lets the user inspect and edit the entitlements that will be embedded into
+/// the signed app. Defaults come from the selected provisioning profile.
+struct EntitlementsEditorSheet: View {
+    let profileURL: URL?
+    let bundleID: String
+    @Binding var customXML: String?
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var errorText: String?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 8) {
+                if let errorText {
+                    Text(errorText)
+                        .font(.footnote)
+                        .foregroundStyle(SignetStyle.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                }
+                TextEditor(text: $text)
+                    .font(.system(.caption, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .background(SignetStyle.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, 12)
+            }
+            .background(SignetStyle.background.ignoresSafeArea())
+            .navigationTitle("Entitlements")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Сбросить") { reset() }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Сохранить") { save() }.fontWeight(.semibold)
+                }
+            }
+            .onAppear {
+                if text.isEmpty {
+                    text = customXML ?? defaultXML() ?? Self.emptyPlist
+                }
+            }
+        }
+    }
+
+    private static let emptyPlist = """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict/>
+    </plist>
+    """
+
+    private func defaultXML() -> String? {
+        guard let profileURL,
+              let data = try? Data(contentsOf: profileURL),
+              let profile = try? RorkSigner.decodeProvisioningProfile(data) else { return nil }
+        let id = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let xml = KSignSigner.entitlementsXML(from: profile, bundleIdentifier: id.isEmpty ? "com.example.app" : id)
+        return xml.isEmpty ? nil : xml
+    }
+
+    private func reset() {
+        customXML = nil
+        errorText = nil
+        text = defaultXML() ?? Self.emptyPlist
+    }
+
+    private func save() {
+        guard let data = text.data(using: .utf8),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+              (plist as? [String: Any]) != nil else {
+            errorText = "Некорректный plist. Нужен словарь entitlements в формате XML."
+            return
+        }
+        customXML = text
+        errorText = nil
+        dismiss()
+    }
+}
 
 /// Streams a signed IPA from the app's loopback interface. The IPA itself is
 /// never uploaded; only install metadata and this temporary localhost URL are

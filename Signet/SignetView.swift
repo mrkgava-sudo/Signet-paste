@@ -75,8 +75,19 @@ struct SignetPrimaryButtonStyle: ButtonStyle {
             .font(.body.weight(.semibold))
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 14)
-            .background(SignetStyle.purple.opacity(configuration.isPressed ? 0.82 : 1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.vertical, 15)
+            .background(
+                LinearGradient(
+                    colors: [SignetStyle.purple, SignetStyle.pink],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .opacity(configuration.isPressed ? 0.82 : 1),
+                in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+            )
+            .shadow(color: SignetStyle.purple.opacity(configuration.isPressed ? 0.1 : 0.35), radius: 10, y: 4)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .animation(.easeOut(duration: 0.18), value: configuration.isPressed)
     }
 }
 
