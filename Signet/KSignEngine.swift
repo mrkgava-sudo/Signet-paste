@@ -192,7 +192,7 @@ enum KSignSigner {
         weakTweaks: Bool
     ) throws {
         let rootApp = try ipa.primaryApp()
-        let originalIdentifier = try bundleIdentifier(at: rootApp)
+        let originalIdentifier = try readBundleIdentifier(at: rootApp)
         if originalIdentifier != bundleIdentifier {
             try rewriteIdentifiers(root: rootApp, oldRoot: originalIdentifier, newRoot: bundleIdentifier)
         }
@@ -208,7 +208,7 @@ enum KSignSigner {
         for bundle in try nestedBundles(in: rootApp) {
             let ext = bundle.pathExtension.lowercased()
             guard ext == "app" || ext == "appex" else { continue }
-            guard let identifier = try? bundleIdentifier(at: bundle), profile.supportsBundleIdentifier(identifier) else { continue }
+            guard let identifier = try? readBundleIdentifier(at: bundle), profile.supportsBundleIdentifier(identifier) else { continue }
             nestedProfiles[identifier] = profileData
         }
 
@@ -230,7 +230,7 @@ enum KSignSigner {
         )
     }
 
-    static func bundleIdentifier(at bundle: URL) throws -> String {
+    static func readBundleIdentifier(at bundle: URL) throws -> String {
         let data = try Data(contentsOf: bundle.appendingPathComponent("Info.plist"))
         guard let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
               let identifier = plist["CFBundleIdentifier"] as? String,
