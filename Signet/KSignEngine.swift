@@ -1,5 +1,6 @@
 import Foundation
 import RorkSign
+import UIKit
 import ZIPFoundation
 
 enum KSignSigningError: LocalizedError {
@@ -234,8 +235,49 @@ struct KSignIPA {
             plist["CFBundleShortVersionString"] = version
             plist["CFBundleVersion"] = version
         }
+        if let iconData = options.customIconPNG, !iconData.isEmpty, let image = UIImage(data: iconData) {
+            try applyCustomIcon(image, to: app, plist: &plist)
+        }
         let output = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
         try output.write(to: plistURL, options: .atomic)
+    }
+
+    private static func applyCustomIcon(_ image: UIImage, to app: URL, plist: inout [String: Any]) throws {
+        let fm = FileManager.default
+        let assets: [(name: String, size: CGFloat)] = [
+            ("SignetIcon60x60@2x.png", 120),
+            ("SignetIcon60x60@3x.png", 180),
+            ("SignetIcon76x76@2x~ipad.png", 152),
+            ("SignetIcon40x40@3x.png", 120),
+            ("SignetIcon29x29@3x.png", 87)
+        ]
+        for asset in assets {
+            guard let data = scaledPNGData(image, size: asset.size) else { continue }
+            try data.write(to: app.appendingPathComponent(asset.name), options: .atomic)
+        }
+        plist["CFBundleIcons"] = [
+            "CFBundlePrimaryIcon": [
+                "CFBundleIconFiles": ["SignetIcon60x60"]
+            ]
+        ]
+        plist["CFBundleIcons~ipad"] = [
+            "CFBundlePrimaryIcon": [
+                "CFBundleIconFiles": ["SignetIcon76x76"]
+            ]
+        ]
+        plist["CFBundleIconFiles"] = ["SignetIcon60x60"]
+        plist.removeValue(forKey: "CFBundleIconName")
+        _ = fm
+    }
+
+    private static func scaledPNGData(_ image: UIImage, size: CGFloat) -> Data? {
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: size, height: size), format: format)
+        return renderer.pngData { _ in
+            image.draw(in: CGRect(x: 0, y: 0, width: size, height: size))
+        }
     }
 }
 

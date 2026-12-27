@@ -34,8 +34,9 @@ struct IPAToolsScreen: View {
                     if let appIcon {
                         Image(uiImage: appIcon)
                             .resizable()
-                            .scaledToFill()
+                            .aspectRatio(contentMode: .fill)
                             .frame(width: 54, height: 54)
+                            .clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 15, style: .continuous)

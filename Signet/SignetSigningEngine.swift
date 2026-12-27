@@ -3,6 +3,7 @@ import Security
 import UIKit
 import SwiftUI
 import UniformTypeIdentifiers
+import PhotosUI
 import Darwin
 import RorkSign
 import ZIPFoundation
@@ -17,6 +18,7 @@ struct IPAEditOptions {
     var enableFileAccess = false
     var displayName: String? = nil
     var bundleVersion: String? = nil
+    var customIconPNG: Data? = nil
 }
 
 enum SignetSigningEngine {
@@ -146,6 +148,12 @@ struct SignerScreen: View {
     @State private var ipaVersion = ""
     @State private var customName = ""
     @State private var customVersion = ""
+    @AppStorage("signet.creditsShown") private var creditsShown = false
+    @State private var showCredits = false
+    @State private var showIconPicker = false
+    @State private var photoItem: PhotosPickerItem?
+    @State private var customIconData: Data?
+    @State private var customIconPreview: UIImage?
 
     private var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
@@ -153,11 +161,12 @@ struct SignerScreen: View {
         List {
             Section {
                 HStack(spacing: 14) {
-                    if let ipaIcon {
-                        Image(uiImage: ipaIcon)
+                    if let heroIcon = customIconPreview ?? ipaIcon {
+                        Image(uiImage: heroIcon)
                             .resizable()
-                            .scaledToFill()
+                            .aspectRatio(contentMode: .fill)
                             .frame(width: 54, height: 54)
+                            .clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 15, style: .continuous)
@@ -202,6 +211,37 @@ struct SignerScreen: View {
                     pick: { url in selectIPA(url) }
                 )
                 if ipaURL != nil {
+                    HStack(spacing: 12) {
+                        if let customIconPreview {
+                            Image(uiImage: customIconPreview)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 40, height: 40)
+                                .clipped()
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        } else {
+                            SignetRowIcon(name: "photo", tint: SignetStyle.pink)
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Иконка приложения").font(.subheadline.weight(.semibold)).foregroundStyle(SignetStyle.text)
+                            Text(customIconData == nil ? "По умолчанию из IPA" : "Своя иконка — заменится при подписи")
+                                .font(.caption).foregroundStyle(SignetStyle.muted)
+                        }
+                        Spacer(minLength: 8)
+                        Button("Выбрать") { showIconPicker = true }
+                            .buttonStyle(.borderless)
+                            .font(.footnote.weight(.semibold))
+                        if customIconData != nil {
+                            Button(role: .destructive) {
+                                customIconData = nil
+                                customIconPreview = nil
+                                photoItem = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(SignetStyle.muted)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
                     TextField("Название приложения", text: $customName)
                     TextField("Версия", text: $customVersion)
                 }
@@ -209,7 +249,7 @@ struct SignerScreen: View {
                 Text("Приложение")
             } footer: {
                 if ipaURL != nil {
-                    Text("Название и версия меняются при подписи. Оставь как в IPA, если менять не нужно.")
+                    Text("Название и иконка меняются при подписи и отображаются на домашнем экране. Оставь как в IPA, если менять не нужно.")
                 }
             }
 
@@ -425,6 +465,15 @@ struct SignerScreen: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showCredits) {
+            CreditsSheet()
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
+        .photosPicker(isPresented: $showIconPicker, selection: $photoItem, matching: .images)
+        .onChange(of: photoItem) { newItem in
+            loadPhoto(newItem)
+        }
         .background {
             SignetDocumentPicker(isPresented: $showIPA, allowedContentTypes: [.ipaArchive, .archive, .item], allowsMultipleSelection: false) { urls in
                 if let url = urls.first {
@@ -480,6 +529,23 @@ struct SignerScreen: View {
         .onAppear {
             refreshSaved()
             loadSavedSigningAssets()
+            if !creditsShown {
+                creditsShown = true
+                showCredits = true
+            }
+        }
+    }
+
+    private func loadPhoto(_ item: PhotosPickerItem?) {
+        guard let item else { return }
+        Task {
+            if let data = try? await item.loadTransferable(type: Data.self),
+               let image = UIImage(data: data) {
+                DispatchQueue.main.async {
+                    customIconData = data
+                    customIconPreview = image
+                }
+            }
         }
     }
 
@@ -898,7 +964,8 @@ struct SignerScreen: View {
             removeURLSchemes: removeURLSchemes,
             enableFileAccess: enableFileAccess,
             displayName: nameValue.isEmpty || nameValue == ipaName ? nil : nameValue,
-            bundleVersion: versionValue.isEmpty || versionValue == ipaVersion ? nil : versionValue
+            bundleVersion: versionValue.isEmpty || versionValue == ipaVersion ? nil : versionValue,
+            customIconPNG: customIconData
         )
         let customEntitlements = entitlementsOverride
         let shouldAutoInstall = autoInstall
@@ -1043,6 +1110,46 @@ struct EntitlementsEditorSheet: View {
         customXML = text
         errorText = nil
         dismiss()
+    }
+}
+
+/// First-run credits popup with a link to the author's Telegram profile.
+struct CreditsSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    private let telegramURL = URL(string: "https://t.me/xldzo")
+
+    var body: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(LinearGradient(colors: [SignetStyle.purple, SignetStyle.pink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 84, height: 84)
+                Image(systemName: "signature")
+                    .font(.system(size: 36, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .padding(.top, 12)
+            Text("Signet").font(.title2.bold()).foregroundStyle(SignetStyle.text)
+            Text("Подпись и кастомизация IPA прямо на устройстве.\nАвтор: @xldzo")
+                .font(.subheadline)
+                .foregroundStyle(SignetStyle.muted)
+                .multilineTextAlignment(.center)
+            Button {
+                if let telegramURL {
+                    UIApplication.shared.open(telegramURL)
+                }
+            } label: {
+                Label("Telegram: @xldzo", systemImage: "paperplane.fill")
+            }
+            .buttonStyle(SignetPrimaryButtonStyle())
+            Button("Закрыть") { dismiss() }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(SignetStyle.muted)
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SignetStyle.background.ignoresSafeArea())
     }
 }
 
