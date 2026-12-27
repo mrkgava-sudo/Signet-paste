@@ -52,6 +52,37 @@ struct KSignIPA {
         return nil
     }
 
+    /// Returns PNG bytes of the app icon inside an IPA, when present.
+    static func iconData(_ source: URL) -> Data? {
+        guard let archive = Archive(url: source, accessMode: .read) else { return nil }
+        var bestPath = ""
+        var bestScore = -1
+        for entry in archive {
+            let parts = entry.path.split(separator: "/")
+            guard parts.count == 3, parts[0] == "Payload", parts[1].lowercased().hasSuffix(".app") else { continue }
+            let name = String(parts[2])
+            let lower = name.lowercased()
+            guard lower.hasSuffix(".png"), lower.contains("appicon") || lower.contains("icon") else { continue }
+            var score = lower.contains("appicon") ? 100 : 10
+            if lower.contains("@3x") { score += 30 } else if lower.contains("@2x") { score += 20 }
+            if lower.contains("60x60") { score += 10 }
+            if lower.contains("76x76") { score += 8 }
+            if lower.contains("1024") { score += 5 }
+            if score > bestScore {
+                bestScore = score
+                bestPath = entry.path
+            }
+        }
+        guard !bestPath.isEmpty else { return nil }
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("SignetIcon-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        for entry in archive where entry.path == bestPath {
+            guard (try? archive.extract(entry, to: temp)) != nil else { return nil }
+            return try? Data(contentsOf: temp)
+        }
+        return nil
+    }
+
     static func prepare(
         _ source: URL,
         options: IPAEditOptions,

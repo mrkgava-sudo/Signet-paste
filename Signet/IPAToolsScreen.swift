@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 import ZIPFoundation
 
@@ -24,18 +25,31 @@ struct IPAToolsScreen: View {
     @State private var isError = false
     @State private var packedURL: URL?
     @State private var showAddFiles = false
+    @State private var appIcon: UIImage?
 
     var body: some View {
         List {
             Section {
                 HStack(spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .fill(LinearGradient(colors: [SignetStyle.purple, SignetStyle.pink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    if let appIcon {
+                        Image(uiImage: appIcon)
+                            .resizable()
+                            .scaledToFill()
                             .frame(width: 54, height: 54)
-                        Image(systemName: "shippingbox.and.arrow.backward.fill")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                    .strokeBorder(SignetStyle.line.opacity(0.4), lineWidth: 0.5)
+                            )
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(LinearGradient(colors: [SignetStyle.purple, SignetStyle.pink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(width: 54, height: 54)
+                            Image(systemName: "shippingbox.and.arrow.backward.fill")
+                                .font(.title3.weight(.semibold))
+                                .foregroundStyle(.white)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(ipaURL.lastPathComponent).font(.headline).foregroundStyle(SignetStyle.text).lineLimit(2)
@@ -140,6 +154,7 @@ struct IPAToolsScreen: View {
         .tint(SignetStyle.purple)
         .navigationTitle("IPA редактор")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear(perform: loadIcon)
         .background {
             SignetDocumentPicker(isPresented: $showAddFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { urls in
                 addFiles(urls)
@@ -379,6 +394,17 @@ struct IPAToolsScreen: View {
 
     private func childCount(_ url: URL) -> Int {
         (try? FileManager.default.contentsOfDirectory(atPath: url.path).count) ?? 0
+    }
+
+    private func loadIcon() {
+        let url = ipaURL
+        Task.detached(priority: .utility) {
+            let data = KSignIPA.iconData(url)
+            guard let data, let image = UIImage(data: data) else { return }
+            DispatchQueue.main.async {
+                self.appIcon = image
+            }
+        }
     }
 
     private func fileSizeText(_ url: URL) -> String {

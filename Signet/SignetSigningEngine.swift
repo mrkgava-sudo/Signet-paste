@@ -125,6 +125,7 @@ struct SignerScreen: View {
     @State private var indeterminate = false
     @State private var ipaDetails = ""
     @State private var ipaBundleID = ""
+    @State private var ipaIcon: UIImage?
     @State private var profilePattern = ""
     @State private var profileExplicitID: String?
     @State private var busy = false
@@ -152,13 +153,25 @@ struct SignerScreen: View {
         List {
             Section {
                 HStack(spacing: 14) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .fill(LinearGradient(colors: [SignetStyle.purple, SignetStyle.pink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    if let ipaIcon {
+                        Image(uiImage: ipaIcon)
+                            .resizable()
+                            .scaledToFill()
                             .frame(width: 54, height: 54)
-                        Image(systemName: "app.dashed")
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                    .strokeBorder(SignetStyle.line.opacity(0.4), lineWidth: 0.5)
+                            )
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                                .fill(LinearGradient(colors: [SignetStyle.purple, SignetStyle.pink], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                .frame(width: 54, height: 54)
+                            Image(systemName: "app.dashed")
+                                .font(.title2.weight(.semibold))
+                                .foregroundStyle(.white)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(heroTitle).font(.headline).foregroundStyle(SignetStyle.text).lineLimit(1)
@@ -552,10 +565,22 @@ struct SignerScreen: View {
         savedProfiles = SignetStorage.contents(of: SignetStorage.profiles).filter { $0.pathExtension.lowercased() == "mobileprovision" }
     }
 
+    private func updateIcon(for url: URL) {
+        ipaIcon = nil
+        Task.detached(priority: .utility) {
+            let data = KSignIPA.iconData(url)
+            guard let data, let image = UIImage(data: data) else { return }
+            DispatchQueue.main.async {
+                if ipaURL == url { ipaIcon = image }
+            }
+        }
+    }
+
     private func selectIPA(_ url: URL) {
         ipaURL = url
         outputURL = nil
         error = false
+        updateIcon(for: url)
         UserDefaults.standard.set(url.lastPathComponent, forKey: "signet.activeIPA")
         guard let info = KSignIPA.inspect(url) else {
             ipaDetails = url.lastPathComponent
@@ -768,6 +793,7 @@ struct SignerScreen: View {
             let url = SignetStorage.storedFile(named: name, in: SignetStorage.unsignedApps)
             if FileManager.default.fileExists(atPath: url.path) {
                 ipaURL = url
+                updateIcon(for: url)
                 if let info = KSignIPA.inspect(url) {
                     let title = info.name.isEmpty ? url.deletingPathExtension().lastPathComponent : info.name
                     let version = info.version.isEmpty ? "" : " · v\(info.version)"
