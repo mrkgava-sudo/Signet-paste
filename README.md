@@ -1,6 +1,6 @@
 # Signet
 
-Signet is a standalone native iOS IPA signing app.
+Signet is a standalone native iOS IPA signing app. Apple ID sign-in lives in the companion SignetStore app; Signet itself signs IPA files on-device with an imported P12 certificate and provisioning profile.
 
 ## Features
 

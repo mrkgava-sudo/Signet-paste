@@ -138,7 +138,6 @@ struct SignerScreen: View {
     @State private var localInstallServer: SignetLocalInstallServer?
     @State private var installBackgroundTask: UIBackgroundTaskIdentifier = .invalid
     @State private var showSettings = false
-    @State private var showAppleID = false
     @State private var savedIPAs: [URL] = []
     @State private var savedP12s: [URL] = []
     @State private var savedProfiles: [URL] = []
@@ -452,8 +451,7 @@ struct SignerScreen: View {
         .tint(SignetStyle.purple)
         .navigationTitle("Подпись")
         .toolbar {
-            ToolbarItemGroup(placement: .navigationBarTrailing) {
-                Button { showAppleID = true } label: { Image(systemName: "person.crop.circle") }
+            ToolbarItem(placement: .navigationBarTrailing) {
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
             }
         }
@@ -471,9 +469,6 @@ struct SignerScreen: View {
             CreditsSheet()
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
-        }
-        .sheet(isPresented: $showAppleID) {
-            NavigationStack { AppleIDScreen() }
         }
         .photosPicker(isPresented: $showIconPicker, selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { newItem in
