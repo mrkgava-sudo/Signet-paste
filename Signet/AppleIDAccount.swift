@@ -59,37 +59,71 @@ final class AppleIDManager: ObservableObject {
         }
         busy = true
         error = false
-        status = "Вход в Apple ID…"
+        status = "Вход в Apple ID (локальный Anisette)…"
+        let passwordValue = password
         do {
-            try SignetStorage.ensureStructure()
-            let dev: Device
-            if FileManager.default.fileExists(atPath: stateDirectory.appendingPathComponent("identity.json").path) {
-                dev = try Device.open(directory: stateDirectory)
-            } else {
-                dev = try Device(directory: stateDirectory, platform: .iphone)
-            }
-            device = dev
-            let verification = Verification(method: .automatic) { [weak self] in
-                guard let self else { return "" }
-                return try await self.awaitCode()
-            }
-            let account = try await dev.login(email: loginEmail, password: password, verification: verification)
-            let session = try await dev.developerSession(account: account)
-            accountSession = account
-            developerSession = session
-            accountID = account.accountID
-            isSignedIn = true
-            password = ""
-            waitingForCode = false
-            UserDefaults.standard.set(loginEmail, forKey: "signet.appleEmail")
-            status = "Вход выполнен: \(account.accountID)"
-            error = false
+            resetDeviceState()
+            try await performSignIn(email: loginEmail, password: passwordValue)
         } catch {
-            waitingForCode = false
-            status = "Ошибка входа: \(error.localizedDescription)"
-            self.error = true
+            // Apple can reject a stale/corrupt local anisette identity
+            // (-80045/-80046). Reset it and retry once with a fresh one.
+            status = "Apple отклонил запрос, сбрасываю локальный Anisette и пробую снова…"
+            resetDeviceState()
+            do {
+                try await performSignIn(email: loginEmail, password: passwordValue)
+            } catch {
+                waitingForCode = false
+                status = "Ошибка входа: \(error.localizedDescription)"
+                self.error = true
+            }
         }
         busy = false
+    }
+
+    private func performSignIn(email loginEmail: String, password passwordValue: String) async throws {
+        try SignetStorage.ensureStructure()
+        if FileManager.default.fileExists(atPath: stateDirectory.appendingPathComponent("identity.json").path) == false {
+            try? FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true)
+        }
+        let dev = try Device(directory: stateDirectory, platform: .mac)
+        device = dev
+        let verification = Verification(method: .automatic) { [weak self] in
+            guard let self else { return "" }
+            return try await self.awaitCode()
+        }
+        let account = try await dev.login(email: loginEmail, password: passwordValue, verification: verification)
+        let session = try await dev.developerSession(account: account)
+        accountSession = account
+        developerSession = session
+        accountID = account.accountID
+        isSignedIn = true
+        password = ""
+        waitingForCode = false
+        UserDefaults.standard.set(loginEmail, forKey: "signet.appleEmail")
+        status = "Вход выполнен: \(account.accountID)"
+        error = false
+    }
+
+    func resetAnisette() {
+        resetDeviceState()
+        status = "Локальный Anisette сброшен. Войди в Apple ID заново."
+        error = false
+    }
+
+    private func resetDeviceState() {
+        if let continuation = codeContinuation {
+            codeContinuation = nil
+            continuation.resume(throwing: NSError(domain: "AppleID", code: 1, userInfo: [NSLocalizedDescriptionKey: "Сброс Anisette"]))
+        }
+        if let device { Task { try? await device.close() } }
+        device = nil
+        accountSession = nil
+        developerSession = nil
+        isSignedIn = false
+        accountID = ""
+        teams = []
+        waitingForCode = false
+        try? FileManager.default.removeItem(at: stateDirectory)
     }
 
     private func awaitCode() async throws -> String {
@@ -268,6 +302,25 @@ struct AppleIDScreen: View {
                 }
 
                 Section {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "wifi.slash")
+                            .foregroundStyle(SignetStyle.muted)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Anisette: локальный").font(.footnote.weight(.semibold)).foregroundStyle(SignetStyle.text)
+                            Text("Данные генерируются на устройстве (AppleAuth ADI), внешние серверы не используются. Если Apple отклоняет вход (-80045/-80046), сбрось локальный Anisette и попробуй снова.")
+                                .font(.caption).foregroundStyle(SignetStyle.muted)
+                        }
+                    }
+                    Button(role: .destructive) {
+                        manager.resetAnisette()
+                    } label: {
+                        Label("Сбросить локальный Anisette", systemImage: "arrow.counterclockwise")
+                    }
+                } header: {
+                    Text("Anisette")
+                }
+
+                Section {
                     Button(role: .destructive) {
                         manager.signOut()
                     } label: {
@@ -313,6 +366,25 @@ struct AppleIDScreen: View {
                     } footer: {
                         Text("Код придёт на доверенные устройства Apple или по SMS.")
                     }
+                }
+
+                Section {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "wifi.slash")
+                            .foregroundStyle(SignetStyle.muted)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Anisette: локальный").font(.footnote.weight(.semibold)).foregroundStyle(SignetStyle.text)
+                            Text("Данные генерируются на устройстве (AppleAuth ADI), внешние серверы не используются. Если Apple отклоняет вход (-80045/-80046), сбрось локальный Anisette и попробуй снова.")
+                                .font(.caption).foregroundStyle(SignetStyle.muted)
+                        }
+                    }
+                    Button(role: .destructive) {
+                        manager.resetAnisette()
+                    } label: {
+                        Label("Сбросить локальный Anisette", systemImage: "arrow.counterclockwise")
+                    }
+                } header: {
+                    Text("Anisette")
                 }
             }
 
