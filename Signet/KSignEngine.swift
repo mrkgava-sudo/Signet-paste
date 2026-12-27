@@ -36,24 +36,20 @@ struct KSignIPA {
     /// Reads the root app Info.plist of an IPA without unpacking the whole file.
     static func inspect(_ source: URL) -> (identifier: String, name: String, version: String)? {
         guard let archive = Archive(url: source, accessMode: .read) else { return nil }
-        var infoEntry: Entry?
-        for entry in archive {
-            let parts = entry.path.split(separator: "/")
-            if parts.count == 3, parts[0] == "Payload", parts[1].lowercased().hasSuffix(".app"), parts[2] == "Info.plist" {
-                infoEntry = entry
-                break
-            }
-        }
-        guard let entry = infoEntry else { return nil }
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("SignetInspect-\(UUID().uuidString).plist")
         defer { try? FileManager.default.removeItem(at: temp) }
-        guard (try? archive.extract(entry, to: temp)) != nil,
-              let data = try? Data(contentsOf: temp),
-              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else { return nil }
-        let identifier = (plist["CFBundleIdentifier"] as? String) ?? ""
-        let name = (plist["CFBundleDisplayName"] as? String) ?? (plist["CFBundleName"] as? String) ?? ""
-        let version = (plist["CFBundleShortVersionString"] as? String) ?? (plist["CFBundleVersion"] as? String) ?? ""
-        return (identifier, name, version)
+        for entry in archive {
+            let parts = entry.path.split(separator: "/")
+            guard parts.count == 3, parts[0] == "Payload", parts[1].lowercased().hasSuffix(".app"), parts[2] == "Info.plist" else { continue }
+            guard (try? archive.extract(entry, to: temp)) != nil,
+                  let data = try? Data(contentsOf: temp),
+                  let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else { return nil }
+            let identifier = (plist["CFBundleIdentifier"] as? String) ?? ""
+            let name = (plist["CFBundleDisplayName"] as? String) ?? (plist["CFBundleName"] as? String) ?? ""
+            let version = (plist["CFBundleShortVersionString"] as? String) ?? (plist["CFBundleVersion"] as? String) ?? ""
+            return (identifier, name, version)
+        }
+        return nil
     }
 
     static func prepare(_ source: URL, options: IPAEditOptions) throws -> KSignIPA {
@@ -270,42 +266,45 @@ enum KSignSigner {
     }
 
     private static func rewriteIdentifiers(root: URL, oldRoot: String, newRoot: String) throws {
-        let fm = FileManager.default
-        try rewriteInfoPlist(at: root, transform: { dictionary in
-            dictionary["CFBundleIdentifier"] = newRoot
-        })
+        try rewriteInfoPlist(at: root) { dictionary in
+            var updated = dictionary
+            updated["CFBundleIdentifier"] = newRoot
+            return updated
+        }
         let nested = try nestedBundles(in: root)
         for bundle in nested where bundle.pathExtension.lowercased() == "app" || bundle.pathExtension.lowercased() == "appex" {
-            try rewriteInfoPlist(at: bundle, transform: { dictionary in
-                if let identifier = dictionary["CFBundleIdentifier"] as? String {
+            try rewriteInfoPlist(at: bundle) { dictionary in
+                var updated = dictionary
+                if let identifier = updated["CFBundleIdentifier"] as? String {
                     if identifier == oldRoot {
-                        dictionary["CFBundleIdentifier"] = newRoot
+                        updated["CFBundleIdentifier"] = newRoot
                     } else if identifier.hasPrefix(oldRoot + ".") {
-                        dictionary["CFBundleIdentifier"] = newRoot + String(identifier.dropFirst(oldRoot.count))
+                        updated["CFBundleIdentifier"] = newRoot + String(identifier.dropFirst(oldRoot.count))
                     }
                 }
-                if let companion = dictionary["WKCompanionAppBundleIdentifier"] as? String,
+                if let companion = updated["WKCompanionAppBundleIdentifier"] as? String,
                    companion == oldRoot || companion.hasPrefix(oldRoot + ".") {
-                    dictionary["WKCompanionAppBundleIdentifier"] = companion.replacingOccurrences(of: oldRoot, with: newRoot)
+                    updated["WKCompanionAppBundleIdentifier"] = companion.replacingOccurrences(of: oldRoot, with: newRoot)
                 }
-                if var extensionDict = dictionary["NSExtension"] as? [String: Any] {
+                if var extensionDict = updated["NSExtension"] as? [String: Any] {
                     if var attributes = extensionDict["NSExtensionAttributes"] as? [String: Any],
                        let companion = attributes["WKAppBundleIdentifier"] as? String {
                         attributes["WKAppBundleIdentifier"] = companion.replacingOccurrences(of: oldRoot, with: newRoot)
                         extensionDict["NSExtensionAttributes"] = attributes
-                        dictionary["NSExtension"] = extensionDict
+                        updated["NSExtension"] = extensionDict
                     }
                 }
-            })
+                return updated
+            }
         }
     }
 
-    private static func rewriteInfoPlist(at bundle: URL, transform: (inout [String: Any]) -> Void) throws {
+    private static func rewriteInfoPlist(at bundle: URL, transform: ([String: Any]) -> [String: Any]) throws {
         let plistURL = bundle.appendingPathComponent("Info.plist")
         let data = try Data(contentsOf: plistURL)
-        guard var dictionary = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else { return }
-        transform(&dictionary)
-        let output = try PropertyListSerialization.data(fromPropertyList: dictionary, format: .xml, options: 0)
+        guard let dictionary = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else { return }
+        let updated = transform(dictionary)
+        let output = try PropertyListSerialization.data(fromPropertyList: updated, format: .xml, options: 0)
         try output.write(to: plistURL, options: .atomic)
     }
 }
