@@ -6,7 +6,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -62,3 +62,16 @@ jobs:
           path: Signet-unsigned.ipa
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish unsigned IPA release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="build-${GITHUB_RUN_NUMBER}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "Signet unsigned build ${GITHUB_RUN_NUMBER}" \
+              --notes "Автоматическая unsigned-сборка Signet из коммита ${GITHUB_SHA}. Скачай Signet-unsigned.ipa, подпиши сертификатом и установи."
+          fi
+          gh release upload "$TAG" Signet-unsigned.ipa --clobber
