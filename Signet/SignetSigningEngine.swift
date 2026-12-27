@@ -204,9 +204,19 @@ struct SignerScreen: View {
                     pick: { url in selectProfile(url) }
                 )
                 if !profilePattern.isEmpty {
-                    Text(profilePattern == "*" ? "Wildcard App ID (*) — подходит для любого Bundle ID." : "App ID профиля: \(profilePattern)")
-                        .font(.caption)
-                        .foregroundStyle(profilePattern == "*" ? SignetStyle.muted : SignetStyle.amber)
+                    if let explicit = profileExplicitID {
+                        Text("Фиксированный App ID: \(explicit). Все приложения с этим профилем получат этот Bundle ID и будут заменять друг друга. Для разных приложений нужен wildcard-профиль (например app.team.*).")
+                            .font(.caption)
+                            .foregroundStyle(SignetStyle.amber)
+                    } else if profilePattern == "*" {
+                        Text("Wildcard App ID (*) — подходит для любого Bundle ID, приложения устанавливаются рядом.")
+                            .font(.caption)
+                            .foregroundStyle(SignetStyle.muted)
+                    } else {
+                        Text("Wildcard App ID: \(profilePattern) — приложения с подходящим Bundle ID устанавливаются рядом.")
+                            .font(.caption)
+                            .foregroundStyle(SignetStyle.muted)
+                    }
                 }
             } header: {
                 Text("Профиль подписи")
