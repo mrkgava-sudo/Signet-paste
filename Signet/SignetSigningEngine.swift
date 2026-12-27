@@ -47,8 +47,10 @@ enum SignetSigningEngine {
         outputURL: URL,
         tweakURLs: [URL] = [],
         weakTweaks: Bool = false,
-        editOptions: IPAEditOptions = IPAEditOptions()
+        editOptions: IPAEditOptions = IPAEditOptions(),
+        progress: (Double, String, Bool) -> Void = { _, _, _ in }
     ) throws {
+        progress(0.02, "Проверяю сертификат и профиль…", false)
         let profile = try RorkSigner.decodeProvisioningProfile(profileData)
         guard !profile.isExpired() else {
             throw RorkSignError.invalidProvisioningProfile("Срок действия provisioning profile истёк.")
@@ -69,9 +71,12 @@ enum SignetSigningEngine {
         if FileManager.default.fileExists(atPath: outputURL.path) {
             try FileManager.default.removeItem(at: outputURL)
         }
-        let ipa = try KSignIPA.prepare(ipaURL, options: editOptions)
+        let ipa = try KSignIPA.prepare(ipaURL, options: editOptions) { fraction, message in
+            progress(0.05 + 0.40 * fraction, message, false)
+        }
         defer { try? FileManager.default.removeItem(at: ipa.workspace) }
 
+        progress(0.47, "Подписываю приложение…", true)
         try KSignSigner.signAll(
             in: ipa,
             bundleIdentifier: bundleIdentifier,
@@ -82,12 +87,16 @@ enum SignetSigningEngine {
             tweakURLs: tweakURLs,
             weakTweaks: weakTweaks
         )
-        try KSignIPA.pack(ipa, to: outputURL)
+        progress(0.82, "Собираю IPA…", false)
+        try KSignIPA.pack(ipa, to: outputURL) { fraction, message in
+            progress(0.83 + 0.16 * fraction, message, false)
+        }
         let outputValues = try outputURL.resourceValues(forKeys: [.fileSizeKey])
         guard FileManager.default.fileExists(atPath: outputURL.path),
               let outputSize = outputValues.fileSize, outputSize > 0 else {
             throw RorkSignError.invalidArchive("Подписывающий движок не создал корректный выходной IPA.")
         }
+        progress(1.0, "Готово", false)
     }
 
 
@@ -114,7 +123,10 @@ struct SignerScreen: View {
     @State private var showPassword = false
     @State private var bundleID = ""
     @State private var signedBundleID: String?
-    @State private var signingProgress = 0.0
+    @State private var progress: Double = 0
+    @State private var indeterminate = false
+    @State private var ipaDetails = ""
+    @State private var profilePattern = ""
     @State private var busy = false
     @State private var status = "Добавь IPA, сертификат и профиль, чтобы начать."
     @State private var error = false
@@ -134,7 +146,7 @@ struct SignerScreen: View {
             Section {
                 fileRow(
                     title: "Исходный IPA",
-                    subtitle: ipaURL?.lastPathComponent ?? "Выбери .ipa из Файлов или библиотеки",
+                    subtitle: ipaURL == nil ? "Выбери .ipa из Файлов или библиотеки" : (ipaDetails.isEmpty ? (ipaURL?.lastPathComponent ?? "") : ipaDetails),
                     icon: "shippingbox.fill",
                     tint: SignetStyle.purple,
                     ready: ipaURL != nil,
@@ -199,9 +211,14 @@ struct SignerScreen: View {
                     .autocorrectionDisabled()
                     .font(.system(.subheadline, design: .monospaced))
             } header: {
-                Text("Идентификатор приложения")
+                Text("Bundle ID (из IPA)")
             } footer: {
-                Text("Bundle ID должен соответствовать разрешениям профиля.")
+                if bundleIDMismatch {
+                    Text("Профиль не разрешает этот Bundle ID (\(profilePattern)).")
+                        .foregroundStyle(SignetStyle.red)
+                } else {
+                    Text("Определяется автоматически из Info.plist выбранного IPA. Можно изменить вручную.")
+                }
             }
 
             Section {
@@ -252,20 +269,13 @@ struct SignerScreen: View {
             }
 
             Section {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(error ? SignetStyle.red : (busy ? SignetStyle.amber : SignetStyle.green))
-                        .frame(width: 8, height: 8)
-                    Text(error ? "Ошибка" : (busy ? "Выполняется" : "Готово"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(SignetStyle.muted)
+                HStack {
                     Spacer()
-                    if busy { Text("\(Int(signingProgress * 100))%").font(.caption.monospacedDigit()).foregroundStyle(SignetStyle.muted) }
+                    statusRing
+                    Spacer()
                 }
+                .padding(.vertical, 10)
                 Text(status).font(.footnote).foregroundStyle(SignetStyle.text)
-                if busy {
-                    ProgressView(value: signingProgress).tint(SignetStyle.purple)
-                }
             } header: {
                 Text("Состояние")
             }
@@ -376,6 +386,80 @@ struct SignerScreen: View {
         ipaURL != nil && p12URL != nil && profileURL != nil && !password.isEmpty && !bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    private var bundleIDMismatch: Bool {
+        let id = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty, !profilePattern.isEmpty else { return false }
+        if profilePattern == "*" || profilePattern == id { return false }
+        if profilePattern.hasSuffix(".*") {
+            return !id.hasPrefix(String(profilePattern.dropLast(2)) + ".")
+        }
+        return true
+    }
+
+    private var stateColor: Color {
+        if busy { return SignetStyle.purple }
+        if error { return SignetStyle.red }
+        if outputURL != nil { return SignetStyle.green }
+        return SignetStyle.muted
+    }
+
+    private var stateLabel: String {
+        if busy { return indeterminate ? "Подпись" : "Прогресс" }
+        if error { return "Ошибка" }
+        if outputURL != nil { return "Готово" }
+        return canSign ? "Готов к подписи" : "Ожидание"
+    }
+
+    private var ringFraction: CGFloat {
+        if !busy && (error || outputURL != nil) { return 1 }
+        return CGFloat(min(max(progress, 0), 1))
+    }
+
+    @ViewBuilder
+    private var statusRing: some View {
+        ZStack {
+            Circle().stroke(SignetStyle.line.opacity(0.35), lineWidth: 9)
+            if busy && indeterminate {
+                TimelineView(.animation) { context in
+                    let seconds = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2)
+                    Circle()
+                        .trim(from: 0, to: 0.28)
+                        .stroke(stateColor, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                        .rotationEffect(.degrees(seconds / 1.2 * 360))
+                }
+            } else {
+                Circle()
+                    .trim(from: 0, to: ringFraction)
+                    .stroke(stateColor, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.easeInOut(duration: 0.2), value: ringFraction)
+            }
+            VStack(spacing: 3) {
+                if busy && indeterminate {
+                    Image(systemName: "signature")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(stateColor)
+                } else if error {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.title3)
+                        .foregroundStyle(stateColor)
+                } else if !busy && outputURL != nil {
+                    Image(systemName: "checkmark")
+                        .font(.title2.weight(.bold))
+                        .foregroundStyle(stateColor)
+                } else {
+                    Text("\(Int(ringFraction * 100))%")
+                        .font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
+                        .foregroundStyle(stateColor)
+                }
+                Text(stateLabel)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(SignetStyle.muted)
+            }
+        }
+        .frame(width: 116, height: 116)
+    }
+
     private func refreshSaved() {
         try? SignetStorage.ensureStructure()
         savedIPAs = SignetStorage.contents(of: SignetStorage.unsignedApps).filter { $0.pathExtension.lowercased() == "ipa" }
@@ -387,13 +471,16 @@ struct SignerScreen: View {
         ipaURL = url
         outputURL = nil
         error = false
+        UserDefaults.standard.set(url.lastPathComponent, forKey: "signet.activeIPA")
         guard let info = KSignIPA.inspect(url) else {
+            ipaDetails = url.lastPathComponent
             status = "IPA выбран: \(url.lastPathComponent)"
             return
         }
         let title = info.name.isEmpty ? url.deletingPathExtension().lastPathComponent : info.name
         let version = info.version.isEmpty ? "" : " · v\(info.version)"
-        if bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !info.identifier.isEmpty {
+        ipaDetails = "\(title)\(version)" + (info.identifier.isEmpty ? "" : " · \(info.identifier)")
+        if !info.identifier.isEmpty {
             bundleID = info.identifier
         }
         status = "IPA: \(title)\(version) · \(info.identifier.isEmpty ? "Bundle ID не найден" : info.identifier)"
@@ -442,7 +529,9 @@ struct SignerScreen: View {
             } else {
                 status = "Профиль прочитан."
             }
-            if let authorized = profile.explicitAuthorizedBundleIdentifier {
+            profilePattern = profile.authorizedBundleIdentifier ?? ""
+            if bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let authorized = profile.explicitAuthorizedBundleIdentifier {
                 bundleID = authorized
             }
             error = false
@@ -577,7 +666,24 @@ struct SignerScreen: View {
         p12URL = nil
         profileURL = nil
         password = ""
+        profilePattern = ""
+        ipaDetails = ""
         var issues: [String] = []
+
+        if let name = defaults.string(forKey: "signet.activeIPA") {
+            let url = SignetStorage.storedFile(named: name, in: SignetStorage.unsignedApps)
+            if FileManager.default.fileExists(atPath: url.path) {
+                ipaURL = url
+                if let info = KSignIPA.inspect(url) {
+                    let title = info.name.isEmpty ? url.deletingPathExtension().lastPathComponent : info.name
+                    let version = info.version.isEmpty ? "" : " · v\(info.version)"
+                    ipaDetails = "\(title)\(version)" + (info.identifier.isEmpty ? "" : " · \(info.identifier)")
+                    if !info.identifier.isEmpty { bundleID = info.identifier }
+                } else {
+                    ipaDetails = url.lastPathComponent
+                }
+            }
+        }
 
         if let name = defaults.string(forKey: "signet.activeP12") {
             let url = SignetStorage.storedFile(named: name, in: SignetStorage.certificates)
@@ -600,7 +706,10 @@ struct SignerScreen: View {
                let profile = try? RorkSigner.decodeProvisioningProfile(data),
                !profile.isExpired() {
                 profileURL = url
-                if let authorized = profile.explicitAuthorizedBundleIdentifier {
+                profilePattern = profile.authorizedBundleIdentifier ?? ""
+                if ipaURL == nil,
+                   bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   let authorized = profile.explicitAuthorizedBundleIdentifier {
                     bundleID = authorized
                 }
             } else {
@@ -609,13 +718,13 @@ struct SignerScreen: View {
         }
 
         if p12URL != nil && profileURL != nil {
-            status = "Сохранённые сертификат и профиль автоматически подключены. Перед подписью Signet проверит их совместимость."
+            status = "Сохранённые сертификат и профиль подключены. Проверь IPA и Bundle ID перед подписью."
             error = false
         } else if !issues.isEmpty {
             status = issues.joined(separator: ". ") + "."
             error = true
         } else {
-            status = "Сохрани P12 с проверенным паролем и provisioning profile в разделе «Сертификаты»."
+            status = "Выбери IPA, сертификат P12 и provisioning profile, чтобы начать."
             error = false
         }
     }
@@ -644,7 +753,8 @@ struct SignerScreen: View {
         error = false
         outputURL = nil
         signedBundleID = nil
-        signingProgress = 0.03
+        progress = 0
+        indeterminate = false
         status = "Проверяю сертификат, пароль и provisioning profile…"
         let passwordValue = password
         let requestedBundleValue = bundleID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -660,52 +770,47 @@ struct SignerScreen: View {
                 let p12 = try Data(contentsOf: p12URL)
                 let profileData = try Data(contentsOf: profileURL)
                 let profile = try RorkSigner.decodeProvisioningProfile(profileData)
-                let finalBundleValue: String
-                if profile.explicitAuthorizedBundleIdentifier == nil {
-                    // A wildcard profile authorizes the bundle as-is; keep the
-                    // requested identifier so the signed app keeps its own ID.
-                    guard profile.supportsBundleIdentifier(requestedBundleValue) else {
-                        throw RorkSignError.invalidProvisioningProfile("Профиль не разрешает Bundle ID \(requestedBundleValue). Проверь wildcard-разрешения профиля.")
-                    }
-                    finalBundleValue = requestedBundleValue
-                } else {
-                    finalBundleValue = requestedBundleValue
+                if profile.explicitAuthorizedBundleIdentifier == nil,
+                   !profile.supportsBundleIdentifier(requestedBundleValue) {
+                    throw RorkSignError.invalidProvisioningProfile("Профиль не разрешает Bundle ID \(requestedBundleValue). Проверь wildcard-разрешения профиля.")
                 }
                 DispatchQueue.main.async {
-                    signingProgress = 0.12
-                    status = "Распаковываю IPA и подготавливаю Bundle ID…"
-                    signedBundleID = finalBundleValue
-                }
-                DispatchQueue.main.async {
-                    signingProgress = 0.25
-                    status = "Подписываю приложение…"
+                    signedBundleID = requestedBundleValue
                 }
                 try SignetSigningEngine.sign(
                     ipaURL: ipaURL,
                     p12Data: p12,
                     password: passwordValue,
                     profileData: profileData,
-                    bundleIdentifier: finalBundleValue,
+                    bundleIdentifier: requestedBundleValue,
                     outputURL: output,
                     tweakURLs: selectedTweaks,
                     weakTweaks: weakMode,
-                    editOptions: editOptions
+                    editOptions: editOptions,
+                    progress: { fraction, message, isIndeterminate in
+                        DispatchQueue.main.async {
+                            progress = fraction
+                            indeterminate = isIndeterminate
+                            status = message
+                        }
+                    }
                 )
                 DispatchQueue.main.async {
-                    signingProgress = 0.9
-                    status = "Собираю IPA…"
-                }
-                DispatchQueue.main.async {
-                    signingProgress = 1
+                    try? P12PasswordVault.save(passwordValue, for: p12URL.lastPathComponent)
+                    UserDefaults.standard.set(p12URL.lastPathComponent, forKey: "signet.activeP12")
+                    UserDefaults.standard.set(profileURL.lastPathComponent, forKey: "signet.activeProfile")
+                    progress = 1
+                    indeterminate = false
                     busy = false
                     outputURL = output
-                    status = "Подпись завершена. IPA готова к локальной OTA-установке. Bundle ID: \(finalBundleValue)"
+                    status = "Подпись завершена. IPA готова к локальной OTA-установке. Bundle ID: \(requestedBundleValue)"
                     error = false
                 }
             } catch {
                 DispatchQueue.main.async {
                     busy = false
-                    signingProgress = 0
+                    indeterminate = false
+                    progress = 0
                     status = error.localizedDescription
                     self.error = true
                 }

@@ -52,7 +52,11 @@ struct KSignIPA {
         return nil
     }
 
-    static func prepare(_ source: URL, options: IPAEditOptions) throws -> KSignIPA {
+    static func prepare(
+        _ source: URL,
+        options: IPAEditOptions,
+        progress: (Double, String) -> Void = { _, _ in }
+    ) throws -> KSignIPA {
         let fm = FileManager.default
         let workspace = fm.temporaryDirectory.appendingPathComponent("SignetIPA-\(UUID().uuidString)", isDirectory: true)
         let root = workspace.appendingPathComponent("ArchiveRoot", isDirectory: true)
@@ -90,20 +94,28 @@ struct KSignIPA {
                 try fm.createDirectory(at: destination, withIntermediateDirectories: true)
             }
 
+            progress(0.02, "Распаковка IPA…")
             var extracted = Set<String>()
-            for item in validated where entries[item.index].type != .directory {
+            let filesToExtract = validated.filter { entries[$0.index].type != .directory }
+            let totalFiles = max(filesToExtract.count, 1)
+            for (position, item) in filesToExtract.enumerated() {
                 guard !directoryPaths.contains(item.path) else { continue }
                 let destination = item.components.reduce(root) { $0.appendingPathComponent($1) }
                 try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
                 if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
                 _ = try input.extract(entries[item.index], to: destination)
                 extracted.insert(item.path)
+                if position % 16 == 0 || position == filesToExtract.count - 1 {
+                    progress(0.02 + 0.9 * Double(position + 1) / Double(totalFiles), "Распаковка IPA…")
+                }
             }
 
+            progress(0.94, "Проверяю структуру IPA…")
             let ipa = KSignIPA(workspace: workspace, root: root)
             let app = try ipa.primaryApp()
             try removeStaleSignatures(in: app)
             try applyEdits(to: app, options: options)
+            progress(1.0, "IPA распакован")
             return ipa
         } catch {
             try? fm.removeItem(at: workspace)
@@ -131,7 +143,7 @@ struct KSignIPA {
         }
     }
 
-    static func pack(_ ipa: KSignIPA, to output: URL) throws {
+    static func pack(_ ipa: KSignIPA, to output: URL, progress: (Double, String) -> Void = { _, _ in }) throws {
         let fm = FileManager.default
         if fm.fileExists(atPath: output.path) { try fm.removeItem(at: output) }
         guard let archive = Archive(url: output, accessMode: .create) else {
@@ -141,6 +153,7 @@ struct KSignIPA {
             throw KSignSigningError.archive("Не удалось прочитать распакованный IPA.")
         }
         let basePath = ipa.root.path + "/"
+        var files: [URL] = []
         for case let fileURL as URL in enumerator {
             let values = try fileURL.resourceValues(forKeys: [.isDirectoryKey])
             if values.isDirectory == true { continue }
@@ -148,7 +161,15 @@ struct KSignIPA {
             guard path.hasPrefix(basePath) else { continue }
             let relative = String(path.dropFirst(basePath.count))
             guard relative.hasPrefix("Payload/"), !relative.isEmpty else { continue }
+            files.append(fileURL)
+        }
+        let total = max(files.count, 1)
+        for (position, fileURL) in files.enumerated() {
+            let relative = String(fileURL.path.dropFirst(basePath.count))
             try archive.addEntry(with: relative, fileURL: fileURL, compressionMethod: .deflate)
+            if position % 8 == 0 || position == files.count - 1 {
+                progress(Double(position + 1) / Double(total), "Сборка IPA…")
+            }
         }
     }
 
