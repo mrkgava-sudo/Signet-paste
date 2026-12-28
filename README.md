@@ -7,7 +7,7 @@ Signet is a standalone native iOS IPA signing app. Apple ID sign-in lives in the
 - **Full dark redesign:** deep dark canvas with a red glow, glossy cards, new gradient buttons, icon tiles and pill badges across every screen.
 - **Floating glass tab bar** with the red gradient highlight on the active tab, replacing the system tab bar.
 - **Signing history:** the Подпись tab lists the last signed IPAs from SignetFolder with size and date, and lets you install or export any of them without re-signing.
-- **Extension-aware signing:** if an IPA carries app extensions whose App ID the chosen profile doesn't cover (for example SignetStore's SignetVPN), Signet takes those extensions out before signing so the app still signs and installs with the single profile instead of failing; sign with SignetStore itself when you need the VPN extension kept.
+- **Extension-aware signing:** nested app extensions are signed together with the app using the selected profile, with no extra checks.
 - Version label is now Signet 2.1.
 
 ## Features
