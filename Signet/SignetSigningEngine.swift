@@ -157,10 +157,124 @@ struct SignerScreen: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var customIconData: Data?
     @State private var customIconPreview: UIImage?
+    @StateObject private var appearance = SignetAppearance.shared
 
     private var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
     var body: some View {
+        cardBody
+    }
+
+    private var cardBody: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                SignetScreenHeader(title: "Подпись", subtitle: "IPA, сертификат и профиль", eyebrow: "Signet")
+                heroCard
+                appCard
+                certCard
+                profileCard
+                advancedCard
+                signButton
+                if let outputURL { resultCard(outputURL) }
+                if !signedHistory.isEmpty { historyCard }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 112)
+        }
+        .scrollIndicators(.hidden)
+        .background(SignetBackdrop())
+        .navigationBarTitleDisplayMode(.inline)
+        .tint(SignetStyle.purple)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button { showSettings = true } label: {
+                    Image(systemName: "gearshape.fill").foregroundStyle(SignetStyle.text)
+                }
+            }
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsPanel()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showEntitlements) {
+            EntitlementsEditorSheet(profileURL: profileURL, bundleID: bundleID, customXML: $entitlementsOverride)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showCredits) {
+            CreditsSheet()
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
+        .photosPicker(isPresented: $showIconPicker, selection: $photoItem, matching: .images)
+        .onChange(of: photoItem) { newItem in
+            loadPhoto(newItem)
+        }
+        .background {
+            SignetDocumentPicker(isPresented: $showIPA, allowedContentTypes: [.ipaArchive, .archive, .item], allowsMultipleSelection: false) { urls in
+                if let url = urls.first {
+                    guard url.pathExtension.lowercased() == "ipa" else {
+                        status = "Выбери файл .ipa."
+                        error = true
+                        return
+                    }
+                    if let local = copyIntoSignetFolder(url, subfolder: SignetStorage.unsignedApps) {
+                        selectIPA(local)
+                    }
+                }
+            }
+            SignetDocumentPicker(isPresented: $showP12, allowedContentTypes: [.pkcs12Bundle, .data, .item], allowsMultipleSelection: false) { urls in
+                if let url = urls.first {
+                    guard url.pathExtension.lowercased() == "p12" else {
+                        status = "Выбери сертификат .p12."
+                        error = true
+                        return
+                    }
+                    if let local = copyIntoSignetFolder(url, subfolder: SignetStorage.certificates) {
+                        selectP12(local)
+                    }
+                }
+            }
+            SignetDocumentPicker(isPresented: $showProfile, allowedContentTypes: [.provisioningProfile, .data, .item], allowsMultipleSelection: false) { urls in
+                if let url = urls.first {
+                    guard url.pathExtension.lowercased() == "mobileprovision" else {
+                        status = "Выбери файл .mobileprovision."
+                        error = true
+                        return
+                    }
+                    if let local = copyIntoSignetFolder(url, subfolder: SignetStorage.profiles) {
+                        selectProfile(local)
+                    }
+                }
+            }
+            SignetDocumentPicker(isPresented: $showTweaks, allowedContentTypes: [.dylibLibrary, .data, .item], allowsMultipleSelection: true) { urls in
+                var added = 0
+                for url in urls where url.pathExtension.lowercased() == "dylib" {
+                    if let local = copyIntoSignetFolder(url, subfolder: SignetStorage.tweaks), !tweakURLs.contains(local) {
+                        tweakURLs.append(local)
+                        added += 1
+                    }
+                }
+                if urls.contains(where: { $0.pathExtension.lowercased() != "dylib" }) {
+                    status = "Пока поддерживаются отдельные .dylib файлы. .deb-пакеты требуют отдельной распаковки."
+                } else if added > 0 {
+                    status = "Твики добавлены: \(added)."
+                }
+            }
+        }
+        .onAppear {
+            refreshSaved()
+            loadSavedSigningAssets()
+            if !creditsShown {
+                creditsShown = true
+                showCredits = true
+            }
+        }
+    }
+
+    private var legacyBody: some View {
         List {
             Section {
                 HStack(spacing: 14) {
@@ -593,6 +707,437 @@ struct SignerScreen: View {
                 showCredits = true
             }
         }
+    }
+
+    // MARK: - Card UI
+
+    private var heroCard: some View {
+        SignetCard(padding: 18) {
+            VStack(spacing: 14) {
+                HStack(spacing: 14) {
+                    if let heroIcon = customIconPreview ?? ipaIcon {
+                        Image(uiImage: heroIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                            .frame(width: 54, height: 54)
+                            .clipped()
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .strokeBorder(SignetStyle.line, lineWidth: 0.8)
+                            )
+                    } else {
+                        SignetIconTile(symbol: "app.dashed", tint: SignetStyle.purple, size: 54, filled: true)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(heroTitle)
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                            .foregroundStyle(SignetStyle.text)
+                            .lineLimit(1)
+                        Text(bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Bundle ID не определён" : bundleID)
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(SignetStyle.muted)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    if !busy, !error, outputURL != nil {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.title3)
+                            .foregroundStyle(SignetStyle.green)
+                    }
+                }
+                SignetDivider()
+                HStack(spacing: 14) {
+                    statusRing
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(stateLabel)
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                            .foregroundStyle(stateColor == SignetStyle.muted ? SignetStyle.text : stateColor)
+                        Text(status)
+                            .font(.caption)
+                            .foregroundStyle(error ? SignetStyle.red : SignetStyle.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private var appCard: some View {
+        SignetCard {
+            VStack(spacing: 12) {
+                SignetCardHeader(title: "Приложение", icon: "shippingbox.fill", trailing: ipaURL == nil ? nil : ipaVersion)
+                fileRow(
+                    title: "Исходный IPA",
+                    subtitle: ipaURL == nil ? "Выбери .ipa из Файлов или библиотеки" : (ipaDetails.isEmpty ? (ipaURL?.lastPathComponent ?? "") : ipaDetails),
+                    icon: "shippingbox.fill",
+                    tint: SignetStyle.purple,
+                    ready: ipaURL != nil,
+                    saved: savedIPAs,
+                    choose: { showIPA = true },
+                    pick: { url in selectIPA(url) }
+                )
+                if ipaURL != nil {
+                    SignetDivider()
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { showAppEdits.toggle() }
+                    } label: {
+                        HStack {
+                            SignetIconTile(symbol: "paintbrush.fill", tint: SignetStyle.pink, size: 34)
+                            Text("Название, версия и иконка")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundStyle(SignetStyle.text)
+                            Spacer()
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SignetStyle.muted)
+                                .rotationEffect(.degrees(showAppEdits ? 180 : 0))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    if showAppEdits {
+                        HStack(spacing: 12) {
+                            if let customIconPreview {
+                                Image(uiImage: customIconPreview)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: 40, height: 40)
+                                    .clipped()
+                                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            } else {
+                                SignetIconTile(symbol: "photo", tint: SignetStyle.pink, size: 36)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Иконка приложения")
+                                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(SignetStyle.text)
+                                Text(customIconData == nil ? "По умолчанию из IPA" : "Своя иконка")
+                                    .font(.caption)
+                                    .foregroundStyle(SignetStyle.muted)
+                            }
+                            Spacer(minLength: 8)
+                            Button("Выбрать") { showIconPicker = true }
+                                .buttonStyle(SignetSoftButtonStyle())
+                            if customIconData != nil {
+                                Button(role: .destructive) {
+                                    customIconData = nil
+                                    customIconPreview = nil
+                                    photoItem = nil
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(SignetStyle.muted)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        signetField("Название приложения", text: $customName)
+                        signetField("Версия", text: $customVersion)
+                    }
+                }
+            }
+        }
+    }
+
+    private var certCard: some View {
+        SignetCard {
+            VStack(spacing: 12) {
+                SignetCardHeader(title: "Сертификат", icon: "key.horizontal.fill", tint: SignetStyle.amber)
+                fileRow(
+                    title: "Сертификат P12",
+                    subtitle: p12URL?.lastPathComponent ?? "Сертификат с приватным ключом",
+                    icon: "key.horizontal.fill",
+                    tint: SignetStyle.amber,
+                    ready: p12URL != nil,
+                    saved: savedP12s,
+                    choose: { showP12 = true },
+                    pick: { url in selectP12(url) }
+                )
+                if p12URL != nil {
+                    HStack(spacing: 10) {
+                        Image(systemName: "lock.fill").foregroundStyle(SignetStyle.amber)
+                        Group {
+                            if showPassword { TextField("Пароль сертификата", text: $password) }
+                            else { SecureField("Пароль сертификата", text: $password) }
+                        }
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(.subheadline, design: .monospaced))
+                        .foregroundStyle(SignetStyle.text)
+                        Button { showPassword.toggle() } label: {
+                            Image(systemName: showPassword ? "eye.slash" : "eye").foregroundStyle(SignetStyle.muted)
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(
+                        SignetStyle.surface2.opacity(0.8),
+                        in: RoundedRectangle(cornerRadius: SignetTheme.cornerSmall, style: .continuous)
+                    )
+                }
+                Text("Пароль P12 хранится в Keychain и не покидает устройство.")
+                    .font(.caption2)
+                    .foregroundStyle(SignetStyle.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var profileCard: some View {
+        SignetCard {
+            VStack(spacing: 12) {
+                SignetCardHeader(title: "Профиль и Bundle ID", icon: "doc.badge.gearshape", tint: SignetStyle.green)
+                fileRow(
+                    title: "Provisioning profile",
+                    subtitle: profileURL?.lastPathComponent ?? "Выбери .mobileprovision",
+                    icon: "doc.badge.gearshape",
+                    tint: SignetStyle.green,
+                    ready: profileURL != nil,
+                    saved: savedProfiles,
+                    choose: { showProfile = true },
+                    pick: { url in selectProfile(url) }
+                )
+                if let line = profilePatternLine {
+                    Text(line)
+                        .font(.caption)
+                        .foregroundStyle(SignetStyle.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                signetField("com.example.application", text: $bundleID, mono: true)
+                HStack(spacing: 8) {
+                    Button { showEntitlements = true } label: {
+                        Label(
+                            entitlementsOverride == nil ? "Entitlements" : "Entitlements изменены",
+                            systemImage: "checklist"
+                        )
+                    }
+                    .buttonStyle(SignetSoftButtonStyle())
+                    .disabled(profileURL == nil)
+                    if entitlementsOverride != nil {
+                        Button(role: .destructive) {
+                            entitlementsOverride = nil
+                        } label: {
+                            Label("Сбросить к профилю", systemImage: "arrow.uturn.backward")
+                        }
+                        .buttonStyle(SignetSoftButtonStyle())
+                    }
+                    Spacer(minLength: 0)
+                }
+                Text("Bundle ID берётся из IPA, его можно изменить. Entitlements по умолчанию — из профиля.")
+                    .font(.caption2)
+                    .foregroundStyle(SignetStyle.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var profilePatternLine: String? {
+        guard !profilePattern.isEmpty else { return nil }
+        if let explicit = profileExplicitID {
+            return "App ID профиля: \(explicit) (фиксированный)."
+        }
+        if profilePattern == "*" {
+            return "Wildcard App ID (*) — подходит для любого Bundle ID."
+        }
+        return "Wildcard App ID: \(profilePattern)"
+    }
+
+    private var advancedCard: some View {
+        SignetCard {
+            VStack(spacing: 12) {
+                SignetCardHeader(
+                    title: "Дополнительно",
+                    icon: "slider.horizontal.3",
+                    tint: SignetStyle.amber,
+                    trailing: tweakURLs.isEmpty ? nil : "\(tweakURLs.count)"
+                )
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { showAdvanced.toggle() }
+                } label: {
+                    HStack(spacing: 12) {
+                        SignetIconTile(symbol: "slider.horizontal.3", tint: SignetStyle.amber, size: 34)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Твики, правки IPA и установка")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundStyle(SignetStyle.text)
+                            Text("dylib, плагины, совместимость и автоустановка")
+                                .font(.caption)
+                                .foregroundStyle(SignetStyle.muted)
+                        }
+                        Spacer(minLength: 6)
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(SignetStyle.muted)
+                            .rotationEffect(.degrees(showAdvanced ? 180 : 0))
+                    }
+                }
+                .buttonStyle(.plain)
+                if showAdvanced {
+                    SignetDivider()
+                    Button { showTweaks = true } label: {
+                        SignetLineRow(icon: "plus.circle.fill", tint: SignetStyle.amber, title: "Добавить .dylib твики") {
+                            EmptyView()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    ForEach(tweakURLs, id: \.standardizedFileURL) { tweak in
+                        HStack(spacing: 12) {
+                            SignetIconTile(symbol: "shippingbox.fill", tint: SignetStyle.pink, size: 30)
+                            Text(tweak.lastPathComponent)
+                                .font(.footnote)
+                                .foregroundStyle(SignetStyle.text)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Button { tweakURLs.removeAll { $0 == tweak } } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(SignetStyle.muted)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    SignetDivider()
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle("Слабая загрузка (weak)", isOn: $weakTweaks)
+                        Toggle("Удалить все плагины приложения", isOn: $removeAppPlugins)
+                        Toggle("Удалить плагины для часов", isOn: $removeWatchPlugins)
+                        Toggle("Понизить требуемую версию iOS до 10.0", isOn: $lowerMinimumIOS)
+                        Toggle("Удалить UISupportedDevices", isOn: $removeSupportedDevices)
+                        Toggle("Удалить URL-схемы", isOn: $removeURLSchemes)
+                        Toggle("Включить доступ к файлам", isOn: $enableFileAccess)
+                        Toggle("Устанавливать сразу после подписи", isOn: $autoInstall)
+                    }
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .foregroundStyle(SignetStyle.text)
+                    .tint(SignetStyle.purple)
+                    Text("Твики и правки IPA применяются при подписи. Установка сразу открывает системное окно iOS (itms-services).")
+                        .font(.caption2)
+                        .foregroundStyle(SignetStyle.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private var signButton: some View {
+        Button(action: startSigning) {
+            HStack(spacing: 8) {
+                if busy { ProgressView().tint(.white) }
+                else { Image(systemName: "bolt.fill") }
+                Text(busy ? "Подписываю…" : "Подписать IPA")
+            }
+        }
+        .buttonStyle(SignetPrimaryButtonStyle())
+        .disabled(!canSign || busy)
+        .opacity(canSign && !busy ? 1 : 0.45)
+    }
+
+    private func resultCard(_ url: URL) -> some View {
+        SignetCard(tint: SignetStyle.green.opacity(0.5)) {
+            VStack(spacing: 12) {
+                SignetCardHeader(title: "Результат", icon: "checkmark.seal.fill", tint: SignetStyle.green)
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.seal.fill").foregroundStyle(SignetStyle.green)
+                    Text(url.lastPathComponent)
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(SignetStyle.text)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                Button {
+                    Task { await startDirectInstall() }
+                } label: {
+                    Label(installing ? "Подготовка установки…" : "Установить", systemImage: "arrow.down.to.line")
+                }
+                .buttonStyle(SignetPrimaryButtonStyle())
+                .disabled(installing)
+                HStack(spacing: 8) {
+                    ShareLink(item: url) {
+                        Label("Экспортировать IPA", systemImage: "square.and.arrow.down")
+                    }
+                    .font(.footnote.weight(.semibold))
+                    Spacer(minLength: 0)
+                    if localInstallServer != nil {
+                        Button(role: .destructive) {
+                            stopInstall()
+                        } label: {
+                            Label("Остановить установку", systemImage: "stop.circle")
+                        }
+                        .font(.footnote.weight(.semibold))
+                    }
+                }
+                Text("IPA остаётся на iPhone. Для Ad Hoc установки профиль должен содержать UDID этого iPhone. Не закрывай Signet, пока iOS не начнёт загрузку.")
+                    .font(.caption2)
+                    .foregroundStyle(SignetStyle.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var historyCard: some View {
+        SignetCard {
+            VStack(spacing: 12) {
+                SignetCardHeader(
+                    title: "История подписей",
+                    icon: "clock.arrow.circlepath",
+                    tint: SignetStyle.green,
+                    trailing: "\(min(signedHistory.count, 12))"
+                )
+                ForEach(Array(signedHistory.prefix(12)), id: \.path) { url in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 12) {
+                            SignetIconTile(symbol: "checkmark.seal.fill", tint: SignetStyle.green, size: 34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(url.lastPathComponent)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(SignetStyle.text)
+                                    .lineLimit(1)
+                                Text(signedFileMeta(url))
+                                    .font(.caption)
+                                    .foregroundStyle(SignetStyle.muted)
+                            }
+                            Spacer(minLength: 8)
+                        }
+                        HStack(spacing: 8) {
+                            Button {
+                                Task { await startDirectInstall(fileURL: url) }
+                            } label: {
+                                Label("Установить", systemImage: "arrow.down.to.line")
+                            }
+                            .buttonStyle(SignetSoftButtonStyle())
+                            ShareLink(item: url) {
+                                Label("Экспорт", systemImage: "square.and.arrow.up")
+                            }
+                            .font(.footnote.weight(.semibold))
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    if url.path != signedHistory.prefix(12).last?.path {
+                        SignetDivider()
+                    }
+                }
+                Text("Последние подписанные IPA из SignetFolder. Нажми «Установить», чтобы отправить файл в системный установщик iOS.")
+                    .font(.caption2)
+                    .foregroundStyle(SignetStyle.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func signetField(_ title: String, text: Binding<String>, mono: Bool = false) -> some View {
+        TextField(title, text: text)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .font(mono ? .system(.subheadline, design: .monospaced) : .system(.subheadline, design: .rounded))
+            .foregroundStyle(SignetStyle.text)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                SignetStyle.surface2.opacity(0.8),
+                in: RoundedRectangle(cornerRadius: SignetTheme.cornerSmall, style: .continuous)
+            )
     }
 
     private func loadPhoto(_ item: PhotosPickerItem?) {
@@ -1191,15 +1736,24 @@ struct CreditsSheet: View {
     var body: some View {
         VStack(spacing: 16) {
             ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(LinearGradient(colors: [SignetStyle.purple, SignetStyle.pink], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .frame(width: 84, height: 84)
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .fill(SignetTheme.accentGradient)
+                    .frame(width: 86, height: 86)
+                    .shadow(color: SignetStyle.purple.opacity(0.5), radius: 18, y: 8)
                 Image(systemName: "signature")
                     .font(.system(size: 36, weight: .semibold))
                     .foregroundStyle(.white)
             }
-            .padding(.top, 12)
-            Text("Signet").font(.title2.bold()).foregroundStyle(SignetStyle.text)
+            .padding(.top, 16)
+            VStack(spacing: 4) {
+                Text("SIGNET")
+                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .tracking(2.4)
+                    .foregroundStyle(SignetStyle.purple)
+                Text("Signet")
+                    .font(.system(size: 26, weight: .heavy, design: .rounded))
+                    .foregroundStyle(SignetStyle.text)
+            }
             Text("Подпись и кастомизация IPA прямо на устройстве.\nАвтор: @xldzo")
                 .font(.subheadline)
                 .foregroundStyle(SignetStyle.muted)
@@ -1219,7 +1773,7 @@ struct CreditsSheet: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(SignetStyle.background.ignoresSafeArea())
+        .background(SignetBackdrop())
     }
 }
 

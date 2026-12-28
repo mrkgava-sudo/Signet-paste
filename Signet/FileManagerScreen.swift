@@ -19,6 +19,7 @@ struct FileManagerScreen: View {
     @State private var folders: [URL] = []
     @State private var message = ""
     @State private var showMessage = false
+    @StateObject private var appearance = SignetAppearance.shared
 
     private var fm: FileManager { .default }
     private var visibleEntries: [URL] {
@@ -27,69 +28,74 @@ struct FileManagerScreen: View {
     private var root: URL { SignetStorage.root }
 
     var body: some View {
-        List {
-            Section {
-                SignetHeroBanner(icon: "folder.fill", title: "Файлы Signet", subtitle: "SignetFolder на устройстве")
-            }
-            if visibleEntries.isEmpty {
-                Section {
-                    VStack(spacing: 8) {
-                        Image(systemName: "folder").font(.largeTitle).foregroundStyle(SignetStyle.muted)
-                        Text(search.isEmpty ? "Папка пуста" : "Ничего не найдено").font(.headline)
+        ScrollView {
+            VStack(spacing: 14) {
+                SignetScreenHeader(
+                    title: directory.standardizedFileURL == root.standardizedFileURL ? "Файлы" : directory.lastPathComponent,
+                    subtitle: "SignetFolder на устройстве",
+                    eyebrow: "Signet"
+                ) {
+                    Menu {
+                        Button { showNewFolder = true } label: { Label("Новая папка", systemImage: "folder.badge.plus") }
+                        Button { showImport = true } label: { Label("Импортировать", systemImage: "square.and.arrow.down") }
+                        Button { zipCurrentFolder() } label: { Label("Упаковать в ZIP", systemImage: "archivebox") }
+                        Button { navigateToRoot() } label: { Label("На главную", systemImage: "house") }
+                    } label: {
+                        Image(systemName: "ellipsis.circle.fill")
+                            .font(.system(size: 24))
+                            .foregroundStyle(SignetStyle.text)
                     }
-                    .frame(maxWidth: .infinity).padding(.vertical, 24)
                 }
-            } else {
-                Section {
-                    ForEach(visibleEntries, id: \.standardizedFileURL) { url in
-                        fileRow(url)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                Button(role: .destructive) { remove(url) } label: { Label("Удалить", systemImage: "trash") }
-                                Button {
-                                    selected = url
-                                    prepareMove()
-                                    showMove = true
-                                } label: { Label("Переместить", systemImage: "folder") }.tint(.purple)
-                                Button {
-                                    selected = url
-                                    renameName = url.lastPathComponent
-                                    showRename = true
-                                } label: { Label("Переименовать", systemImage: "pencil") }.tint(.blue)
+                if directory.standardizedFileURL != root.standardizedFileURL {
+                    SignetCard(padding: 12) {
+                        Button { navigateToParent() } label: {
+                            SignetLineRow(
+                                icon: "chevron.left.circle.fill",
+                                title: "Наверх",
+                                subtitle: directory.deletingLastPathComponent().lastPathComponent
+                            ) {
+                                EmptyView()
                             }
+                        }
+                        .buttonStyle(.plain)
                     }
-                } header: {
-                    HStack {
-                        Text(directory.standardizedFileURL == root.standardizedFileURL ? "SignetFolder" : directory.lastPathComponent)
-                        Spacer()
-                        Text("\(visibleEntries.count)")
+                }
+                SignetCard {
+                    VStack(spacing: 12) {
+                        SignetCardHeader(
+                            title: directory.standardizedFileURL == root.standardizedFileURL ? "SignetFolder" : directory.lastPathComponent,
+                            icon: "folder.fill",
+                            trailing: "\(visibleEntries.count)"
+                        )
+                        if visibleEntries.isEmpty {
+                            VStack(spacing: 8) {
+                                Image(systemName: "folder").font(.largeTitle).foregroundStyle(SignetStyle.muted)
+                                Text(search.isEmpty ? "Папка пуста" : "Ничего не найдено")
+                                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(SignetStyle.text)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 20)
+                        } else {
+                            ForEach(visibleEntries, id: \.standardizedFileURL) { url in
+                                fileRow(url)
+                                if url.standardizedFileURL != visibleEntries.last?.standardizedFileURL {
+                                    SignetDivider()
+                                }
+                            }
+                        }
                     }
                 }
             }
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 112)
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(SignetStyle.background)
+        .scrollIndicators(.hidden)
+        .background(SignetBackdrop())
         .searchable(text: $search, prompt: "Поиск")
         .tint(SignetStyle.purple)
-        .navigationTitle(directory.standardizedFileURL == root.standardizedFileURL ? "Файлы" : directory.lastPathComponent)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                if directory.standardizedFileURL != root.standardizedFileURL {
-                    Button { navigateToParent() } label: { Image(systemName: "chevron.left") }
-                }
-            }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Menu {
-                    Button { showNewFolder = true } label: { Label("Новая папка", systemImage: "folder.badge.plus") }
-                    Button { showImport = true } label: { Label("Импортировать", systemImage: "square.and.arrow.down") }
-                    Button { zipCurrentFolder() } label: { Label("Упаковать в ZIP", systemImage: "archivebox") }
-                    Button { navigateToRoot() } label: { Label("На главную", systemImage: "house") }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .onAppear {
             try? SignetStorage.ensureStructure()
             directory = root
@@ -129,6 +135,8 @@ struct FileManagerScreen: View {
                     }
                 }
                 .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                .background(SignetBackdrop())
                 .navigationTitle("Переместить в")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .navigationBarLeading) { Button("Отмена") { showMove = false } } }
