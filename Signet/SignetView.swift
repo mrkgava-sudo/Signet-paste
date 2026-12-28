@@ -123,7 +123,7 @@ struct SignetHeroBanner: View {
         .background(
             ZStack(alignment: .topTrailing) {
                 LinearGradient(
-                    colors: [Color(hex: 0xFFE6E7), SignetStyle.surface],
+                    colors: [Color(hex: 0x1E1218), SignetStyle.surface],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
@@ -184,7 +184,7 @@ struct SignetView: View {
                 .tag(4)
         }
         .tint(SignetStyle.purple)
-        .preferredColorScheme(.light)
+        .preferredColorScheme(.dark)
     }
 }
 
