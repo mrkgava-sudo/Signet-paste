@@ -14,18 +14,18 @@ struct SignetApp: App {
 /// Deep canvas with a red glow, glossy cards, the brand red gradient for
 /// actions and a floating glass tab bar.
 enum SignetTheme {
-    static let canvas = Color(hex: 0x07080C)
-    static let surface = Color(hex: 0x14161D)
-    static let surface2 = Color(hex: 0x1D2029)
-    static let text = Color.white
-    static let muted = Color(white: 0.62)
-    static let red = Color(hex: 0xFF2E42)
-    static let crimson = Color(hex: 0xE11450)
-    static let green = Color(hex: 0x32D74B)
-    static let amber = Color(hex: 0xFFB020)
-    static let warning = Color(hex: 0xFF453A)
-    static let line = Color.white.opacity(0.08)
-    static let accentGradient = LinearGradient(colors: [red, crimson], startPoint: .topLeading, endPoint: .bottomTrailing)
+    static let canvas = Color(hex: 0xFFF4F4)
+    static let surface = Color(hex: 0xFFFFFF)
+    static let surface2 = Color(hex: 0xFFE9EA)
+    static let text = Color(hex: 0x241416)
+    static let muted = Color(hex: 0x8A6B6E)
+    static let red = Color(hex: 0xFF6B70)
+    static let crimson = Color(hex: 0xF0454E)
+    static let green = Color(hex: 0x2EAD55)
+    static let amber = Color(hex: 0xE08A00)
+    static let warning = Color(hex: 0xE5484D)
+    static let line = Color(hex: 0xF4D5D7)
+    static let accentGradient = LinearGradient(colors: [Color(hex: 0xFF7F84), crimson], startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
 struct SignetBackdrop: View {
@@ -33,10 +33,10 @@ struct SignetBackdrop: View {
         ZStack {
             SignetTheme.canvas
             RadialGradient(
-                colors: [SignetTheme.red.opacity(0.22), SignetTheme.crimson.opacity(0.08), .clear],
+                colors: [Color(hex: 0xFFB9BC).opacity(0.55), Color(hex: 0xFFE6E7).opacity(0.6), .clear],
                 center: .init(x: 0.5, y: -0.05),
                 startRadius: 0,
-                endRadius: 360
+                endRadius: 380
             )
             .frame(height: 420)
             .frame(maxHeight: .infinity, alignment: .top)
@@ -126,10 +126,10 @@ struct SignetTabBar: View {
         .background(
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .fill(.ultraThinMaterial)
-                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(SignetTheme.surface.opacity(0.72)))
-                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(SignetTheme.line, lineWidth: 0.8))
+                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(SignetTheme.surface.opacity(0.9)))
+                .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).strokeBorder(SignetTheme.line, lineWidth: 0.9))
         )
-        .shadow(color: Color.black.opacity(0.55), radius: 18, y: 8)
+        .shadow(color: Color(hex: 0xF0454E).opacity(0.12), radius: 16, y: 6)
         .padding(.horizontal, 14)
         .padding(.top, 4)
         .padding(.bottom, 2)
