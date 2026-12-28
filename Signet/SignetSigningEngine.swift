@@ -151,6 +151,8 @@ struct SignerScreen: View {
     @AppStorage("signet.creditsShown") private var creditsShown = false
     @State private var showCredits = false
     @State private var showIconPicker = false
+    @State private var showAppEdits = false
+    @State private var showAdvanced = false
     @State private var photoItem: PhotosPickerItem?
     @State private var customIconData: Data?
     @State private var customIconPreview: UIImage?
@@ -211,46 +213,59 @@ struct SignerScreen: View {
                     pick: { url in selectIPA(url) }
                 )
                 if ipaURL != nil {
-                    HStack(spacing: 12) {
-                        if let customIconPreview {
-                            Image(uiImage: customIconPreview)
-                                .resizable()
-                                .aspectRatio(contentMode: .fill)
-                                .frame(width: 40, height: 40)
-                                .clipped()
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        } else {
-                            SignetRowIcon(name: "photo", tint: SignetStyle.pink)
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Иконка приложения").font(.subheadline.weight(.semibold)).foregroundStyle(SignetStyle.text)
-                            Text(customIconData == nil ? "По умолчанию из IPA" : "Своя иконка — заменится при подписи")
-                                .font(.caption).foregroundStyle(SignetStyle.muted)
-                        }
-                        Spacer(minLength: 8)
-                        Button("Выбрать") { showIconPicker = true }
-                            .buttonStyle(.borderless)
-                            .font(.footnote.weight(.semibold))
-                        if customIconData != nil {
-                            Button(role: .destructive) {
-                                customIconData = nil
-                                customIconPreview = nil
-                                photoItem = nil
-                            } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(SignetStyle.muted)
-                            }
-                            .buttonStyle(.borderless)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { showAppEdits.toggle() }
+                    } label: {
+                        HStack {
+                            Label("Название, версия и иконка", systemImage: "paintbrush")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(SignetStyle.text)
+                            Spacer()
+                            Image(systemName: "chevron.down")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SignetStyle.muted)
+                                .rotationEffect(.degrees(showAppEdits ? 180 : 0))
                         }
                     }
-                    TextField("Название приложения", text: $customName)
-                    TextField("Версия", text: $customVersion)
+                    .buttonStyle(.plain)
+                    if showAppEdits {
+                        HStack(spacing: 12) {
+                            if let customIconPreview {
+                                Image(uiImage: customIconPreview)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fill)
+                                    .frame(width: 40, height: 40)
+                                    .clipped()
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            } else {
+                                SignetRowIcon(name: "photo", tint: SignetStyle.pink)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Иконка приложения").font(.subheadline.weight(.semibold)).foregroundStyle(SignetStyle.text)
+                                Text(customIconData == nil ? "По умолчанию из IPA" : "Своя иконка")
+                                    .font(.caption).foregroundStyle(SignetStyle.muted)
+                            }
+                            Spacer(minLength: 8)
+                            Button("Выбрать") { showIconPicker = true }
+                                .buttonStyle(.borderless)
+                                .font(.footnote.weight(.semibold))
+                            if customIconData != nil {
+                                Button(role: .destructive) {
+                                    customIconData = nil
+                                    customIconPreview = nil
+                                    photoItem = nil
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill").foregroundStyle(SignetStyle.muted)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                        TextField("Название приложения", text: $customName)
+                        TextField("Версия", text: $customVersion)
+                    }
                 }
             } header: {
                 Text("Приложение")
-            } footer: {
-                if ipaURL != nil {
-                    Text("Название и иконка меняются при подписи и отображаются на домашнем экране. Оставь как в IPA, если менять не нужно.")
-                }
             }
 
             Section {
@@ -298,38 +313,26 @@ struct SignerScreen: View {
                 )
                 if !profilePattern.isEmpty {
                     if let explicit = profileExplicitID {
-                        Text("App ID профиля: \(explicit) (фиксированный). Bundle ID берётся из IPA — приложения устанавливаются раздельно.")
+                        Text("App ID профиля: \(explicit) (фиксированный).")
                             .font(.caption)
                             .foregroundStyle(SignetStyle.muted)
                     } else if profilePattern == "*" {
-                        Text("Wildcard App ID (*) — подходит для любого Bundle ID, приложения устанавливаются рядом.")
+                        Text("Wildcard App ID (*) — подходит для любого Bundle ID.")
                             .font(.caption)
                             .foregroundStyle(SignetStyle.muted)
                     } else {
-                        Text("Wildcard App ID: \(profilePattern) — приложения с подходящим Bundle ID устанавливаются рядом.")
+                        Text("Wildcard App ID: \(profilePattern)")
                             .font(.caption)
                             .foregroundStyle(SignetStyle.muted)
                     }
                 }
-            } header: {
-                Text("Профиль подписи")
-            }
-
-            Section {
                 TextField("com.example.application", text: $bundleID)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.system(.subheadline, design: .monospaced))
-            } header: {
-                Text("Bundle ID")
-            } footer: {
-                Text("Определяется из Info.plist выбранного IPA. Можно изменить вручную.")
-            }
-
-            Section {
                 Button { showEntitlements = true } label: {
                     Label(
-                        entitlementsOverride == nil ? "Редактировать entitlements" : "Entitlements изменены вручную",
+                        entitlementsOverride == nil ? "Entitlements" : "Entitlements изменены",
                         systemImage: "checklist"
                     )
                 }
@@ -342,51 +345,63 @@ struct SignerScreen: View {
                     }
                 }
             } header: {
-                Text("Entitlements")
+                Text("Профиль и Bundle ID")
             } footer: {
-                Text(profileURL == nil ? "Сначала выбери provisioning profile." : "По умолчанию берутся из профиля. Здесь их можно настроить вручную перед подписью.")
+                Text("Bundle ID берётся из IPA, его можно изменить. Entitlements по умолчанию — из профиля.")
             }
 
             Section {
-                Button { showTweaks = true } label: {
-                    Label("Добавить .dylib твики", systemImage: "puzzlepiece.extension.fill")
-                }
-                ForEach(tweakURLs, id: \.standardizedFileURL) { tweak in
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { showAdvanced.toggle() }
+                } label: {
                     HStack {
-                        Image(systemName: "shippingbox.fill").foregroundStyle(SignetStyle.pink)
-                        Text(tweak.lastPathComponent).font(.footnote).lineLimit(1)
+                        Label("Твики, правки IPA и установка", systemImage: "slider.horizontal.3")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(SignetStyle.text)
                         Spacer()
-                        Button { tweakURLs.removeAll { $0 == tweak } } label: {
-                            Image(systemName: "xmark.circle.fill").foregroundStyle(SignetStyle.muted)
+                        if !tweakURLs.isEmpty {
+                            Text("\(tweakURLs.count)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(SignetStyle.purple)
                         }
-                        .buttonStyle(.borderless)
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(SignetStyle.muted)
+                            .rotationEffect(.degrees(showAdvanced ? 180 : 0))
                     }
                 }
-                Toggle("Слабая загрузка (weak)", isOn: $weakTweaks)
+                .buttonStyle(.plain)
+                if showAdvanced {
+                    Button { showTweaks = true } label: {
+                        Label("Добавить .dylib твики", systemImage: "puzzlepiece.extension.fill")
+                    }
+                    ForEach(tweakURLs, id: \.standardizedFileURL) { tweak in
+                        HStack {
+                            Image(systemName: "shippingbox.fill").foregroundStyle(SignetStyle.pink)
+                            Text(tweak.lastPathComponent).font(.footnote).lineLimit(1)
+                            Spacer()
+                            Button { tweakURLs.removeAll { $0 == tweak } } label: {
+                                Image(systemName: "xmark.circle.fill").foregroundStyle(SignetStyle.muted)
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    Toggle("Слабая загрузка (weak)", isOn: $weakTweaks)
+                    Toggle("Удалить все плагины приложения", isOn: $removeAppPlugins)
+                    Toggle("Удалить плагины для часов", isOn: $removeWatchPlugins)
+                    Toggle("Понизить требуемую версию iOS до 10.0", isOn: $lowerMinimumIOS)
+                    Toggle("Удалить UISupportedDevices", isOn: $removeSupportedDevices)
+                    Toggle("Удалить URL-схемы", isOn: $removeURLSchemes)
+                    Toggle("Включить доступ к файлам", isOn: $enableFileAccess)
+                    Toggle("Устанавливать сразу после подписи", isOn: $autoInstall)
+                        .tint(SignetStyle.purple)
+                }
             } header: {
-                Text("Твики")
+                Text("Дополнительно")
             } footer: {
-                Text("Твики добавляются в приложение и подписываются вместе с IPA.")
-            }
-
-            Section("Модификации IPA") {
-                Toggle("Удалить все плагины приложения", isOn: $removeAppPlugins)
-                Toggle("Удалить плагины для часов", isOn: $removeWatchPlugins)
-                Toggle("Понизить требуемую версию iOS до 10.0", isOn: $lowerMinimumIOS)
-                Toggle("Удалить UISupportedDevices", isOn: $removeSupportedDevices)
-                Toggle("Удалить URL-схемы", isOn: $removeURLSchemes)
-                Toggle("Включить доступ к файлам", isOn: $enableFileAccess)
+                Text("Твики и правки IPA применяются при подписи. Установка сразу открывает системное окно iOS (itms-services).")
             }
             .font(.subheadline)
-
-            Section {
-                Toggle("Устанавливать сразу после подписи", isOn: $autoInstall)
-                    .tint(SignetStyle.purple)
-            } header: {
-                Text("Установка")
-            } footer: {
-                Text("После подписи Signet сразу откроет системную установку iOS (itms-services).")
-            }
 
             Section {
                 Button(action: startSigning) {
@@ -404,15 +419,20 @@ struct SignerScreen: View {
             }
 
             Section {
-                HStack {
-                    Spacer()
+                HStack(spacing: 14) {
                     statusRing
-                    Spacer()
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(stateLabel)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(stateColor == SignetStyle.muted ? SignetStyle.text : stateColor)
+                        Text(status)
+                            .font(.caption)
+                            .foregroundStyle(error ? SignetStyle.red : SignetStyle.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
                 }
-                .padding(.vertical, 10)
-                Text(status).font(.footnote).foregroundStyle(SignetStyle.text)
-            } header: {
-                Text("Состояние")
+                .padding(.vertical, 4)
             }
 
             if let outputURL {
@@ -582,46 +602,41 @@ struct SignerScreen: View {
     @ViewBuilder
     private var statusRing: some View {
         ZStack {
-            Circle().stroke(SignetStyle.line.opacity(0.35), lineWidth: 9)
+            Circle().stroke(SignetStyle.line.opacity(0.35), lineWidth: 5)
             if busy && indeterminate {
                 TimelineView(.animation) { context in
                     let seconds = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2)
                     Circle()
                         .trim(from: 0, to: 0.28)
-                        .stroke(stateColor, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                        .stroke(stateColor, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                         .rotationEffect(.degrees(seconds / 1.2 * 360))
                 }
             } else {
                 Circle()
                     .trim(from: 0, to: ringFraction)
-                    .stroke(stateColor, style: StrokeStyle(lineWidth: 9, lineCap: .round))
+                    .stroke(stateColor, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.easeInOut(duration: 0.2), value: ringFraction)
             }
-            VStack(spacing: 3) {
-                if busy && indeterminate {
-                    Image(systemName: "signature")
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(stateColor)
-                } else if error {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.title3)
-                        .foregroundStyle(stateColor)
-                } else if !busy && outputURL != nil {
-                    Image(systemName: "checkmark")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(stateColor)
-                } else {
-                    Text("\(Int(ringFraction * 100))%")
-                        .font(.system(.title3, design: .rounded).weight(.bold).monospacedDigit())
-                        .foregroundStyle(stateColor)
-                }
-                Text(stateLabel)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(SignetStyle.muted)
+            if busy && indeterminate {
+                Image(systemName: "signature")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(stateColor)
+            } else if error {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 14))
+                    .foregroundStyle(stateColor)
+            } else if !busy && outputURL != nil {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(stateColor)
+            } else {
+                Text("\(Int(ringFraction * 100))%")
+                    .font(.system(size: 12, weight: .bold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(stateColor)
             }
         }
-        .frame(width: 116, height: 116)
+        .frame(width: 46, height: 46)
     }
 
     private func refreshSaved() {

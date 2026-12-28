@@ -541,9 +541,9 @@ struct Sources: View {
     var body: some View {
         List {
             Section {
-                SignetHeroBanner(icon: "square.grid.2x2.fill", title: "Каталоги IPA", subtitle: "GitHub-источники приложений")
+                SignetHeroBanner(icon: "square.grid.2x2.fill", title: "Каталог", subtitle: "GitHub-источники приложений")
             }
-            Section("Новый источник") {
+            Section("Добавить источник") {
                 TextField("https://github.com/owner/repo", text: $input)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button {
@@ -574,8 +574,10 @@ struct Sources: View {
                 }
             }
 
-            Section {
-                Text(catalog.message).font(.footnote).foregroundStyle(SignetStyle.muted)
+            if !catalog.message.isEmpty {
+                Section {
+                    Text(catalog.message).font(.caption).foregroundStyle(SignetStyle.muted)
+                }
             }
 
             if !catalog.apps.isEmpty {
@@ -623,7 +625,7 @@ struct Library: View {
     var body: some View {
         List {
             Section {
-                SignetHeroBanner(icon: "square.stack.3d.up.fill", title: "Библиотека и IPA редактор", subtitle: "Открой IPA, чтобы распаковать, изменить и упаковать заново")
+                SignetHeroBanner(icon: "square.stack.3d.up.fill", title: "Библиотека", subtitle: "Импорт IPA и редактор приложений")
             }
             Section {
                 Button { showImport = true } label: {
@@ -640,7 +642,7 @@ struct Library: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 24)
                 }
             } else {
-                Section("IPA файлы") {
+                Section("Мои IPA") {
                     ForEach(files, id: \.path) { file in
                         NavigationLink(value: file) {
                             HStack(spacing: 12) {
