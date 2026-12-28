@@ -5,22 +5,18 @@ import Security
 import RorkSign
 
 enum SignetStyle {
-    static let background = Color(uiColor: .systemGroupedBackground)
-    static let surface = Color(uiColor: .secondarySystemGroupedBackground)
-    static let surface2 = Color(uiColor: .tertiarySystemGroupedBackground)
-    static let line = Color(uiColor: .separator)
-    static let text = Color(uiColor: .label)
-    static let muted = Color(uiColor: .secondaryLabel)
-    static let purple = Color(red: 0.95, green: 0.16, blue: 0.19)
-    static let pink = Color(red: 0.86, green: 0.09, blue: 0.30)
-    static let green = Color(uiColor: .systemGreen)
-    static let amber = Color(uiColor: .systemOrange)
-    static let red = Color(uiColor: .systemRed)
-    static let accentGradient = LinearGradient(
-        colors: [purple, pink],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
+    static let background = SignetTheme.canvas
+    static let surface = SignetTheme.surface
+    static let surface2 = SignetTheme.surface2
+    static let line = SignetTheme.line
+    static let text = SignetTheme.text
+    static let muted = SignetTheme.muted
+    static let purple = SignetTheme.red
+    static let pink = SignetTheme.crimson
+    static let green = SignetTheme.green
+    static let amber = SignetTheme.amber
+    static let red = SignetTheme.warning
+    static let accentGradient = SignetTheme.accentGradient
 }
 
 extension Color {
@@ -77,23 +73,26 @@ struct SignetPressStyle: ButtonStyle {
 struct SignetPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.body.weight(.semibold))
+            .font(.system(.body, weight: .semibold))
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 15)
             .background(
                 LinearGradient(
-                    colors: [
-                        SignetStyle.purple.opacity(configuration.isPressed ? 0.82 : 1),
-                        SignetStyle.pink.opacity(configuration.isPressed ? 0.82 : 1)
-                    ],
+                    colors: configuration.isPressed
+                        ? [SignetStyle.purple.opacity(0.85), SignetStyle.pink.opacity(0.85)]
+                        : [SignetStyle.purple, SignetStyle.pink],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 ),
-                in: RoundedRectangle(cornerRadius: 15, style: .continuous)
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
-            .shadow(color: SignetStyle.purple.opacity(configuration.isPressed ? 0.1 : 0.35), radius: 10, y: 4)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.8)
+            )
+            .shadow(color: SignetStyle.purple.opacity(configuration.isPressed ? 0.15 : 0.4), radius: 14, y: 6)
+            .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(.easeOut(duration: 0.18), value: configuration.isPressed)
     }
 }
@@ -105,21 +104,43 @@ struct SignetHeroBanner: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .fill(SignetStyle.accentGradient)
-                    .frame(width: 52, height: 52)
-                Image(systemName: icon)
-                    .font(.title2.weight(.semibold))
-                    .foregroundStyle(.white)
-            }
+            SignetIconTile(symbol: icon, tint: SignetStyle.purple, size: 50, filled: true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.headline).foregroundStyle(SignetStyle.text).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(SignetStyle.muted).lineLimit(2)
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(SignetStyle.text)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(SignetStyle.muted)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, 6)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            ZStack(alignment: .topTrailing) {
+                LinearGradient(
+                    colors: [Color(hex: 0x1E1218), SignetStyle.surface],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Circle()
+                    .fill(SignetStyle.purple.opacity(0.28))
+                    .frame(width: 140, height: 140)
+                    .blur(radius: 42)
+                    .offset(x: 44, y: -66)
+            }
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .strokeBorder(SignetStyle.purple.opacity(0.28), lineWidth: 0.8)
+        )
+        .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
+        .listRowBackground(Color.clear)
     }
 }
 
@@ -127,11 +148,7 @@ struct SignetRowIcon: View {
     let name: String
     let tint: Color
     var body: some View {
-        Image(systemName: name)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(tint)
-            .frame(width: 32, height: 32)
-            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        SignetIconTile(symbol: name, tint: tint, size: 36)
     }
 }
 
@@ -145,23 +162,29 @@ struct SignetView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            NavigationStack { Sources() }
+            NavigationStack { Sources().withSignetTabBar($tab) }
+                .toolbar(.hidden, for: .tabBar)
                 .tabItem { Label("Каталог", systemImage: "square.grid.2x2") }
                 .tag(0)
-            NavigationStack { SignerScreen() }
+            NavigationStack { SignerScreen().withSignetTabBar($tab) }
+                .toolbar(.hidden, for: .tabBar)
                 .tabItem { Label("Подпись", systemImage: "signature") }
                 .tag(1)
-            NavigationStack { Certs() }
+            NavigationStack { Certs().withSignetTabBar($tab) }
+                .toolbar(.hidden, for: .tabBar)
                 .tabItem { Label("Сертификаты", systemImage: "checkmark.seal") }
                 .tag(2)
-            NavigationStack { FileManagerScreen() }
+            NavigationStack { FileManagerScreen().withSignetTabBar($tab) }
+                .toolbar(.hidden, for: .tabBar)
                 .tabItem { Label("Файлы", systemImage: "folder") }
                 .tag(3)
-            NavigationStack { Library() }
+            NavigationStack { Library().withSignetTabBar($tab) }
+                .toolbar(.hidden, for: .tabBar)
                 .tabItem { Label("Библиотека", systemImage: "square.stack.3d.up") }
                 .tag(4)
         }
         .tint(SignetStyle.purple)
+        .preferredColorScheme(.dark)
     }
 }
 
@@ -182,7 +205,7 @@ struct SettingsPanel: View {
                     }
                 }
                 Section("О приложении") {
-                    LabeledContent("Версия интерфейса", value: "Signet 3.0")
+                    LabeledContent("Версия интерфейса", value: "Signet 2.1")
                     LabeledContent("Обработка", value: "На устройстве")
                     LabeledContent("Минимальная iOS", value: "16.0")
                     LabeledContent("Приватный ключ", value: "Не отправляется на сервер")

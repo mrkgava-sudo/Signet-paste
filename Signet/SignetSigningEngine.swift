@@ -141,6 +141,7 @@ struct SignerScreen: View {
     @State private var savedIPAs: [URL] = []
     @State private var savedP12s: [URL] = []
     @State private var savedProfiles: [URL] = []
+    @State private var signedHistory: [URL] = []
     @AppStorage("signet.autoInstall") private var autoInstall = true
     @State private var showEntitlements = false
     @State private var entitlementsOverride: String?
@@ -464,8 +465,46 @@ struct SignerScreen: View {
                     Text("IPA остаётся на iPhone. Для Ad Hoc установки профиль должен содержать UDID этого iPhone. Не закрывай Signet, пока iOS не начнёт загрузку.")
                 }
             }
+            if !signedHistory.isEmpty {
+                Section {
+                    ForEach(Array(signedHistory.prefix(12)), id: \.path) { url in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 12) {
+                                SignetRowIcon(name: "checkmark.seal.fill", tint: SignetStyle.green)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(url.lastPathComponent)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(SignetStyle.text)
+                                        .lineLimit(1)
+                                    Text(signedFileMeta(url))
+                                        .font(.caption)
+                                        .foregroundStyle(SignetStyle.muted)
+                                }
+                                Spacer(minLength: 8)
+                            }
+                            HStack(spacing: 8) {
+                                Button {
+                                    Task { await startDirectInstall(fileURL: url) }
+                                } label: {
+                                    Label("Установить", systemImage: "arrow.down.to.line")
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                ShareLink(item: url) {
+                                    Label("Экспорт", systemImage: "square.and.arrow.up")
+                                }
+                                .font(.footnote.weight(.semibold))
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                } header: {
+                    Text("История подписей")
+                } footer: {
+                    Text("Последние подписанные IPA из SignetFolder. Нажми «Установить», чтобы отправить файл в системный установщик iOS.")
+                }
+            }
         }
-        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(SignetStyle.background)
         .tint(SignetStyle.purple)
@@ -644,6 +683,22 @@ struct SignerScreen: View {
         savedIPAs = SignetStorage.contents(of: SignetStorage.unsignedApps).filter { $0.pathExtension.lowercased() == "ipa" }
         savedP12s = SignetStorage.contents(of: SignetStorage.certificates).filter { $0.pathExtension.lowercased() == "p12" }
         savedProfiles = SignetStorage.contents(of: SignetStorage.profiles).filter { $0.pathExtension.lowercased() == "mobileprovision" }
+        signedHistory = SignetStorage.contents(of: SignetStorage.signedApps)
+            .filter { $0.pathExtension.lowercased() == "ipa" }
+            .sorted { a, b in
+                let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                return da > db
+            }
+    }
+
+    private func signedFileMeta(_ url: URL) -> String {
+        let size = ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0)
+        let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return "\(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) · \(formatter.string(from: date))"
     }
 
     private func updateIcon(for url: URL) {

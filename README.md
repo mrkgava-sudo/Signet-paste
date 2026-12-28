@@ -1,6 +1,14 @@
-# Signet
+# Signet 2.1
 
 Signet is a standalone native iOS IPA signing app. Apple ID sign-in lives in the companion SignetStore app; Signet itself signs IPA files on-device with an imported P12 certificate and provisioning profile.
+
+## What's new in 2.1
+
+- **Full dark redesign:** deep dark canvas with a red glow, glossy cards, new gradient buttons, icon tiles and pill badges across every screen.
+- **Floating glass tab bar** with the red gradient highlight on the active tab, replacing the system tab bar.
+- **Signing history:** the Подпись tab lists the last signed IPAs from SignetFolder with size and date, and lets you install or export any of them without re-signing.
+- **Extension-aware signing:** if an IPA carries app extensions (for example SignetStore with its SignetVPN extension), Signet says up front that each extension needs its own provisioning profile instead of producing an IPA that fails to install.
+- Version label is now Signet 2.1.
 
 ## Features
 
@@ -16,7 +24,7 @@ Signet is a standalone native iOS IPA signing app. Apple ID sign-in lives in the
 
 Signing credentials and private keys are handled on-device. The CI workflow builds an **unsigned** app package and does not request Apple ID passwords, 2FA codes, certificates, or pairing records.
 
-The app uses native iOS 16+ SwiftUI with grouped lists, a five-tab navigation (Каталог, Подпись, Сертификаты, Файлы, Библиотека) and adaptive light/dark colors.
+The app uses native iOS 16+ SwiftUI with a dark red design system, a custom five-tab bar (Каталог, Подпись, Сертификаты, Файлы, Библиотека) and card-based screens.
 
 Tweak injection currently accepts standalone `.dylib` files. Debian `.deb` packages are not unpacked by the app yet.
 
