@@ -299,6 +299,7 @@ enum KSignSigner {
             try rewriteIdentifiers(root: rootApp, oldRoot: originalIdentifier, newRoot: bundleIdentifier)
         }
         try injectTweaks(tweakURLs, weakTweaks: weakTweaks, into: rootApp)
+        try ensureExtensionsMatchProfile(rootApp: rootApp, profile: profile)
         try signBundle(
             at: rootApp,
             isRoot: true,
@@ -307,6 +308,29 @@ enum KSignSigner {
             profileData: profileData,
             rootEntitlementsXML: rootEntitlementsXML
         )
+    }
+
+    /// Signet signs every nested app extension with the one profile picked in
+    /// the UI. When that profile was issued for the app's own bundle id and
+    /// the IPA carries extensions (SignetStore's SignetVPN, for example), the
+    /// install would fail on the device, so say so up front.
+    private static func ensureExtensionsMatchProfile(rootApp: URL, profile: ProvisioningProfile) throws {
+        let pattern = profile.authorizedBundleIdentifier ?? "*"
+        guard pattern != "*" else { return }
+        for bundle in try nestedBundles(in: rootApp) where bundle.pathExtension.lowercased() == "appex" {
+            let identifier = (try? readBundleIdentifier(at: bundle)) ?? bundle.deletingPathExtension().lastPathComponent
+            let matches: Bool
+            if let explicit = profile.explicitAuthorizedBundleIdentifier, !explicit.isEmpty {
+                matches = explicit == identifier
+            } else if pattern.hasSuffix("*") {
+                matches = identifier.hasPrefix(String(pattern.dropLast()))
+            } else {
+                matches = identifier == pattern
+            }
+            if !matches {
+                throw RorkSignError.invalidProvisioningProfile("В IPA есть расширение \(identifier), а профиль выдан для \(pattern). Расширению нужен свой профиль — подпиши эту сборку через SignetStore (вкладка «Подпись» или Side by Side) или другим подписчиком, который создаёт профили для расширений.")
+            }
+        }
     }
 
     private static func signBundle(
