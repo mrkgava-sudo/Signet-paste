@@ -299,7 +299,7 @@ enum KSignSigner {
             try rewriteIdentifiers(root: rootApp, oldRoot: originalIdentifier, newRoot: bundleIdentifier)
         }
         try injectTweaks(tweakURLs, weakTweaks: weakTweaks, into: rootApp)
-        try ensureExtensionsMatchProfile(rootApp: rootApp, profile: profile)
+        try pruneUncoveredExtensions(rootApp: rootApp, profile: profile)
         try signBundle(
             at: rootApp,
             isRoot: true,
@@ -311,10 +311,12 @@ enum KSignSigner {
     }
 
     /// Signet signs every nested app extension with the one profile picked in
-    /// the UI. When that profile was issued for the app's own bundle id and
-    /// the IPA carries extensions (SignetStore's SignetVPN, for example), the
-    /// install would fail on the device, so say so up front.
-    private static func ensureExtensionsMatchProfile(rootApp: URL, profile: ProvisioningProfile) throws {
+    /// the UI. When that profile doesn't authorize an extension (SignetStore's
+    /// SignetVPN needs the Network Extensions capability on its own App ID), the
+    /// extension is taken out before signing instead of failing the whole IPA
+    /// or producing an app iOS would refuse to install. The rest of the app is
+    /// signed and installs as usual.
+    private static func pruneUncoveredExtensions(rootApp: URL, profile: ProvisioningProfile) throws {
         let pattern = profile.authorizedBundleIdentifier ?? "*"
         guard pattern != "*" else { return }
         for bundle in try nestedBundles(in: rootApp) where bundle.pathExtension.lowercased() == "appex" {
@@ -328,7 +330,8 @@ enum KSignSigner {
                 matches = identifier == pattern
             }
             if !matches {
-                throw RorkSignError.invalidProvisioningProfile("В IPA есть расширение \(identifier), а профиль выдан для \(pattern). Расширению нужен свой профиль — подпиши эту сборку через SignetStore (вкладка «Подпись» или Side by Side) или другим подписчиком, который создаёт профили для расширений.")
+                try? FileManager.default.removeItem(at: bundle)
+                NSLog("Signet: removed extension %@ — profile %@ does not cover it", identifier, pattern)
             }
         }
     }
