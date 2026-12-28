@@ -166,17 +166,30 @@ struct SignetBackdrop: View {
                 GeometryReader { proxy in
                     ZStack {
                         Circle()
-                            .fill(SignetTheme.accent.opacity(0.32))
-                            .frame(width: 320, height: 320)
-                            .blur(radius: 90)
-                            .position(x: proxy.size.width * 0.88, y: 30)
+                            .fill(
+                                RadialGradient(
+                                    colors: [SignetTheme.accent.opacity(0.34), SignetTheme.accent.opacity(0.10), .clear],
+                                    center: .center,
+                                    startRadius: 0,
+                                    endRadius: 190
+                                )
+                            )
+                            .frame(width: 460, height: 460)
+                            .position(x: proxy.size.width * 0.86, y: 10)
                         Circle()
-                            .fill(SignetTheme.accent2.opacity(0.22))
-                            .frame(width: 300, height: 300)
-                            .blur(radius: 100)
-                            .position(x: proxy.size.width * 0.08, y: proxy.size.height * 0.52)
+                            .fill(
+                                RadialGradient(
+                                    colors: [SignetTheme.accent2.opacity(0.24), .clear],
+                                    center: .center,
+                                    startRadius: 0,
+                                    endRadius: 200
+                                )
+                            )
+                            .frame(width: 420, height: 420)
+                            .position(x: proxy.size.width * 0.06, y: proxy.size.height * 0.54)
                     }
                 }
+                .allowsHitTesting(false)
                 if SignetTheme.appearance.backgroundStyle == .grid {
                     SignetDotGrid().opacity(0.6)
                 }
@@ -220,8 +233,14 @@ struct SignetCardBackground: View {
         let shape = RoundedRectangle(cornerRadius: SignetTheme.corner, style: .continuous)
         ZStack {
             if SignetTheme.appearance.cardStyle == .glass {
-                shape.fill(.ultraThinMaterial)
-                shape.fill(SignetTheme.surface.opacity(0.82))
+                shape.fill(SignetTheme.surface.opacity(0.86))
+                shape.fill(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.075), Color.white.opacity(0.015)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
             } else {
                 shape.fill(SignetTheme.surface)
                 shape.fill(
@@ -267,7 +286,7 @@ struct SignetCard<Content: View>: View {
                         lineWidth: 0.9
                     )
             )
-            .shadow(color: Color.black.opacity(0.35), radius: 18, y: 10)
+            .shadow(color: Color.black.opacity(0.28), radius: 7, y: 4)
     }
 }
 
@@ -676,11 +695,10 @@ struct SignetTabBar: View {
         .padding(.vertical, 6)
         .background(
             Capsule()
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule().fill(SignetTheme.surface.opacity(0.75)))
+                .fill(SignetTheme.surface.opacity(0.94))
                 .overlay(Capsule().strokeBorder(SignetTheme.line, lineWidth: 0.8))
         )
-        .shadow(color: Color.black.opacity(0.55), radius: 18, y: 8)
+        .shadow(color: Color.black.opacity(0.45), radius: 10, y: 5)
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 2)

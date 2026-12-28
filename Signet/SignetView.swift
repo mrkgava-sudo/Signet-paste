@@ -92,7 +92,7 @@ struct SignetPrimaryButtonStyle: ButtonStyle {
                         lineWidth: 0.9
                     )
             )
-            .shadow(color: SignetTheme.glow ? SignetStyle.purple.opacity(configuration.isPressed ? 0.15 : 0.45) : .clear, radius: 16, y: 8)
+            .shadow(color: SignetTheme.glow ? SignetStyle.purple.opacity(configuration.isPressed ? 0.15 : 0.4) : .clear, radius: 9, y: 4)
             .scaleEffect(configuration.isPressed ? 0.975 : 1)
             .opacity(configuration.isPressed ? 0.9 : 1)
             .animation(.easeOut(duration: 0.18), value: configuration.isPressed)
@@ -144,9 +144,15 @@ struct SignetHeroBanner: View {
                 RoundedRectangle(cornerRadius: SignetTheme.corner, style: .continuous)
                     .fill(SignetTheme.accentWash)
                 Circle()
-                    .fill(SignetStyle.purple.opacity(0.30))
-                    .frame(width: 150, height: 150)
-                    .blur(radius: 44)
+                    .fill(
+                        RadialGradient(
+                            colors: [SignetStyle.purple.opacity(0.42), .clear],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: 80
+                        )
+                    )
+                    .frame(width: 160, height: 160)
                     .offset(x: 44, y: -70)
             }
         )
