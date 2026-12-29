@@ -19,83 +19,63 @@ struct FileManagerScreen: View {
     @State private var folders: [URL] = []
     @State private var message = ""
     @State private var showMessage = false
-    @StateObject private var appearance = SignetAppearance.shared
 
     private var fm: FileManager { .default }
     private var visibleEntries: [URL] {
         entries.filter { search.isEmpty || $0.lastPathComponent.localizedCaseInsensitiveContains(search) }
     }
     private var root: URL { SignetStorage.root }
+    private var isRoot: Bool { directory.standardizedFileURL == root.standardizedFileURL }
+    private var relativePath: String {
+        if isRoot { return "SignetFolder на устройстве" }
+        let path = directory.path.replacingOccurrences(of: root.path + "/", with: "")
+        return "SignetFolder / \(path)"
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                SignetScreenHeader(
-                    title: directory.standardizedFileURL == root.standardizedFileURL ? "Файлы" : directory.lastPathComponent,
-                    subtitle: "SignetFolder на устройстве",
-                    eyebrow: "Signet"
-                ) {
-                    Menu {
-                        Button { showNewFolder = true } label: { Label("Новая папка", systemImage: "folder.badge.plus") }
-                        Button { showImport = true } label: { Label("Импортировать", systemImage: "square.and.arrow.down") }
-                        Button { zipCurrentFolder() } label: { Label("Упаковать в ZIP", systemImage: "archivebox") }
-                        Button { navigateToRoot() } label: { Label("На главную", systemImage: "house") }
-                    } label: {
-                        Image(systemName: "ellipsis.circle.fill")
-                            .font(.system(size: 24))
-                            .foregroundStyle(SignetStyle.text)
-                    }
-                }
-                if directory.standardizedFileURL != root.standardizedFileURL {
-                    SignetCard(padding: 12) {
-                        Button { navigateToParent() } label: {
-                            SignetLineRow(
-                                icon: "chevron.left.circle.fill",
-                                title: "Наверх",
-                                subtitle: directory.deletingLastPathComponent().lastPathComponent
-                            ) {
-                                EmptyView()
-                            }
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                SignetCard {
-                    VStack(spacing: 12) {
-                        SignetCardHeader(
-                            title: directory.standardizedFileURL == root.standardizedFileURL ? "SignetFolder" : directory.lastPathComponent,
-                            icon: "folder.fill",
-                            trailing: "\(visibleEntries.count)"
-                        )
-                        if visibleEntries.isEmpty {
-                            VStack(spacing: 8) {
-                                Image(systemName: "folder").font(.largeTitle).foregroundStyle(SignetStyle.muted)
-                                Text(search.isEmpty ? "Папка пуста" : "Ничего не найдено")
-                                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                    .foregroundStyle(SignetStyle.text)
-                            }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 20)
-                        } else {
-                            ForEach(visibleEntries, id: \.standardizedFileURL) { url in
-                                fileRow(url)
-                                if url.standardizedFileURL != visibleEntries.last?.standardizedFileURL {
-                                    SignetDivider()
-                                }
-                            }
-                        }
-                    }
+        SignetScreen {
+            SignetMasthead(
+                title: isRoot ? "Файлы" : directory.lastPathComponent,
+                subtitle: relativePath
+            ) {
+                Menu {
+                    Button { showNewFolder = true } label: { Label("Новая папка", systemImage: "folder.badge.plus") }
+                    Button { showImport = true } label: { Label("Импортировать", systemImage: "square.and.arrow.down") }
+                    Button { zipCurrentFolder() } label: { Label("Упаковать в ZIP", systemImage: "archivebox") }
+                    Button { navigateToRoot() } label: { Label("На главную", systemImage: "house") }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(SignetTheme.text)
+                        .frame(width: 40, height: 40)
+                        .background(SignetTheme.raised, in: Circle())
+                        .overlay(Circle().strokeBorder(SignetTheme.line, lineWidth: 0.8))
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
-            .padding(.bottom, 112)
+            SignetInput(placeholder: "Поиск по папке", text: $search, icon: "magnifyingglass")
+            if !isRoot {
+                SignetPanel(padding: 12) {
+                    Button { navigateToParent() } label: {
+                        HStack(spacing: 12) {
+                            SignetGlyph(symbol: "chevron.left", tint: SignetTheme.accent, size: 34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Наверх")
+                                    .font(.signetBody(13.5, weight: .semibold))
+                                    .foregroundStyle(SignetTheme.text)
+                                Text(directory.deletingLastPathComponent().lastPathComponent)
+                                    .font(.signetMono(10.5, weight: .medium))
+                                    .foregroundStyle(SignetTheme.muted)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(SignetPressStyle())
+                }
+            }
+            entriesPanel
         }
-        .scrollIndicators(.hidden)
-        .background(SignetBackdrop())
-        .searchable(text: $search, prompt: "Поиск")
-        .tint(SignetStyle.purple)
-        .toolbar(.hidden, for: .navigationBar)
+        .tint(SignetTheme.accent)
         .onAppear {
             try? SignetStorage.ensureStructure()
             directory = root
@@ -123,42 +103,109 @@ struct FileManagerScreen: View {
         .alert("Signet", isPresented: $showMessage) {
             Button("ОК", role: .cancel) {}
         } message: { Text(message) }
-        .sheet(isPresented: $showMove) {
-            NavigationStack {
-                List(folders, id: \.standardizedFileURL) { folder in
-                    let title = folder.standardizedFileURL == root.standardizedFileURL
-                        ? "SignetFolder / Корень"
-                        : folder.path.replacingOccurrences(of: root.path + "/", with: "")
-                    Button(title) {
-                        moveSelected(to: folder)
-                        showMove = false
+        .sheet(isPresented: $showMove) { moveSheet }
+    }
+
+    private var entriesPanel: some View {
+        SignetPanel {
+            VStack(alignment: .leading, spacing: 12) {
+                SignetPanelTitle(
+                    title: isRoot ? "SignetFolder" : directory.lastPathComponent,
+                    trailing: "\(visibleEntries.count)"
+                )
+                if visibleEntries.isEmpty {
+                    VStack(spacing: 10) {
+                        SignetGlyph(symbol: search.isEmpty ? "folder" : "magnifyingglass", tint: SignetTheme.accent, size: 50)
+                        Text(search.isEmpty ? "Папка пуста" : "Ничего не найдено")
+                            .font(.signetDisplay(17, weight: .bold))
+                            .foregroundStyle(SignetTheme.text)
+                        Text(search.isEmpty ? "Импортируй файлы или создай первую папку." : "Попробуй другой запрос.")
+                            .font(.signetBody(12))
+                            .foregroundStyle(SignetTheme.muted)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 18)
+                } else {
+                    ForEach(visibleEntries, id: \.standardizedFileURL) { url in
+                        fileRow(url)
+                        if url.standardizedFileURL != visibleEntries.last?.standardizedFileURL {
+                            SignetDivider()
+                        }
                     }
                 }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
-                .background(SignetBackdrop())
-                .navigationTitle("Переместить в")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .navigationBarLeading) { Button("Отмена") { showMove = false } } }
             }
-            .presentationDetents([.medium, .large])
         }
+    }
+
+    private var moveSheet: some View {
+        NavigationStack {
+            SignetScreen(bottomInset: 24) {
+                SignetPanel {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SignetPanelTitle(title: "Куда переместить", trailing: "\(folders.count)")
+                        ForEach(folders, id: \.standardizedFileURL) { folder in
+                            let title = folder.standardizedFileURL == root.standardizedFileURL
+                                ? "SignetFolder / Корень"
+                                : folder.path.replacingOccurrences(of: root.path + "/", with: "")
+                            Button {
+                                moveSelected(to: folder)
+                                showMove = false
+                            } label: {
+                                HStack(spacing: 12) {
+                                    SignetGlyph(symbol: folder.standardizedFileURL == root.standardizedFileURL ? "house" : "folder", tint: SignetTheme.accent, size: 34)
+                                    Text(title)
+                                        .font(.signetMono(11, weight: .medium))
+                                        .foregroundStyle(SignetTheme.text)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
+                                    Spacer(minLength: 0)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(SignetPressStyle())
+                            if folder.standardizedFileURL != folders.last?.standardizedFileURL {
+                                SignetDivider()
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Переместить в")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Отмена") { showMove = false }
+                        .foregroundStyle(SignetTheme.muted)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder private func fileRow(_ url: URL) -> some View {
         let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
         HStack(spacing: 12) {
-            SignetRowIcon(name: icon(for: url, isDirectory: isDirectory), tint: iconColor(for: url, isDirectory: isDirectory))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(url.lastPathComponent).font(.subheadline.weight(.semibold)).foregroundStyle(SignetStyle.text).lineLimit(1)
+            SignetGlyph(symbol: icon(for: url, isDirectory: isDirectory), tint: iconColor(for: url, isDirectory: isDirectory), size: 36)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(url.lastPathComponent)
+                    .font(.signetMono(11, weight: .semibold))
+                    .foregroundStyle(SignetTheme.text)
+                    .lineLimit(1)
                 Text(isDirectory ? "\(childCount(url)) объектов" : "\(fileSize(url)) · \(modifiedDate(url))")
-                    .font(.caption).foregroundStyle(SignetStyle.muted).lineLimit(1)
+                    .font(.signetBody(11))
+                    .foregroundStyle(SignetTheme.muted)
+                    .lineLimit(1)
             }
             Spacer(minLength: 4)
             Button { showInfoFor(url) } label: {
-                Image(systemName: "info.circle").foregroundStyle(SignetStyle.purple)
+                Image(systemName: "info.circle")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(SignetTheme.accent.opacity(0.85))
+                    .frame(width: 28, height: 28)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -190,7 +237,7 @@ struct FileManagerScreen: View {
     }
 
     private func navigateToParent() {
-        guard directory.standardizedFileURL != root.standardizedFileURL else { return }
+        guard !isRoot else { return }
         withAnimation(.easeInOut(duration: 0.3 / animationSpeed)) {
             directory = directory.deletingLastPathComponent()
             refresh()
@@ -213,18 +260,21 @@ struct FileManagerScreen: View {
                 return $0.lastPathComponent.localizedCaseInsensitiveCompare($1.lastPathComponent) == .orderedAscending
             }
     }
+
     private func importFile(_ source: URL) {
         let access = source.startAccessingSecurityScopedResource()
         defer { if access { source.stopAccessingSecurityScopedResource() } }
         let destination = uniqueURL(directory.appendingPathComponent(source.lastPathComponent))
         do { try fm.copyItem(at: source, to: destination) } catch { notify(error.localizedDescription) }
     }
+
     private func createFolder() {
         let name = folderName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         do { try fm.createDirectory(at: directory.appendingPathComponent(name, isDirectory: true), withIntermediateDirectories: false); folderName = ""; refresh() }
         catch { notify(error.localizedDescription) }
     }
+
     private func renameSelected() {
         guard let selected else { return }
         let name = renameName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -232,6 +282,7 @@ struct FileManagerScreen: View {
         do { try fm.moveItem(at: selected, to: uniqueURL(directory.appendingPathComponent(name))); refresh() }
         catch { notify(error.localizedDescription) }
     }
+
     private func prepareMove() {
         var destinations = [root]
         if let enumerator = fm.enumerator(
@@ -252,15 +303,19 @@ struct FileManagerScreen: View {
         }
         folders = destinations
     }
+
     private func moveSelected(to folder: URL) {
         guard let selected else { return }
         do { try fm.moveItem(at: selected, to: uniqueURL(folder.appendingPathComponent(selected.lastPathComponent))); refresh() }
         catch { notify(error.localizedDescription) }
     }
+
     private func remove(_ url: URL) {
         do { try fm.removeItem(at: url); refresh() } catch { notify(error.localizedDescription) }
     }
+
     private func zipCurrentFolder() { zip(directory) }
+
     private func zip(_ folder: URL) {
         let isRootFolder = folder.standardizedFileURL == root.standardizedFileURL
         let outputDirectory = isRootFolder ? folder : folder.deletingLastPathComponent()
@@ -294,6 +349,7 @@ struct FileManagerScreen: View {
             notify(error.localizedDescription)
         }
     }
+
     private func unzipSelected() {
         guard let selected else { return }
         do {
@@ -315,21 +371,26 @@ struct FileManagerScreen: View {
             refresh()
         } catch { notify(error.localizedDescription) }
     }
+
     private func showInfoFor(_ url: URL) {
         let v = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .creationDateKey])
         infoText = "Имя: \(url.lastPathComponent)\nТип: \((v?.isDirectory ?? false) ? "Папка" : url.pathExtension.uppercased())\nРазмер: \(fileSize(url))\nИзменён: \(modifiedDate(url))\nПуть: \(url.path)"
         showInfo = true
     }
+
     private func childCount(_ url: URL) -> Int { (try? fm.contentsOfDirectory(atPath: url.path).count) ?? 0 }
+
     private func fileSize(_ url: URL) -> String {
         let n = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? 0
         return ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
     }
+
     private func modifiedDate(_ url: URL) -> String {
         let d = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? nil
         guard let d else { return "—" }
         let f = DateFormatter(); f.dateFormat = "dd.MM.yyyy"; return f.string(from: d)
     }
+
     private func uniqueURL(_ url: URL) -> URL {
         guard fm.fileExists(atPath: url.path) else { return url }
         let ext = url.pathExtension
@@ -341,23 +402,26 @@ struct FileManagerScreen: View {
         }
         return url.appendingPathExtension(UUID().uuidString)
     }
+
     private func icon(for url: URL, isDirectory: Bool) -> String {
-        if isDirectory { return "folder.fill" }
+        if isDirectory { return "folder" }
         switch url.pathExtension.lowercased() {
         case "ipa": return "app.dashed"
-        case "zip", "7z", "rar", "deb": return "archivebox.fill"
-        case "dylib", "framework": return "shippingbox.fill"
-        case "plist", "mobileprovision": return "doc.text.fill"
-        default: return "doc.fill"
+        case "zip", "7z", "rar", "deb": return "archivebox"
+        case "dylib", "framework": return "shippingbox"
+        case "plist", "mobileprovision": return "doc.text"
+        default: return "doc"
         }
     }
+
     private func iconColor(for url: URL, isDirectory: Bool) -> Color {
-        if isDirectory { return SignetStyle.purple }
+        if isDirectory { return SignetTheme.accent }
         switch url.pathExtension.lowercased() {
-        case "ipa": return SignetStyle.pink
-        case "zip", "deb": return SignetStyle.amber
-        default: return SignetStyle.green
+        case "ipa": return SignetTheme.accent2
+        case "zip", "deb": return SignetTheme.amber
+        default: return SignetTheme.green
         }
     }
+
     private func notify(_ text: String) { message = text; showMessage = true }
 }

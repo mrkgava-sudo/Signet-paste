@@ -289,7 +289,7 @@ enum KSignSigner {
         profileData: Data,
         profile: ProvisioningProfile,
         identity: SigningIdentity,
-        tweakURLs: [URL],
+        tweaks: [SignetTweakPackage],
         weakTweaks: Bool,
         rootEntitlementsXML: String? = nil
     ) throws {
@@ -298,7 +298,7 @@ enum KSignSigner {
         if originalIdentifier != bundleIdentifier {
             try rewriteIdentifiers(root: rootApp, oldRoot: originalIdentifier, newRoot: bundleIdentifier)
         }
-        try injectTweaks(tweakURLs, weakTweaks: weakTweaks, into: rootApp)
+        try injectTweaks(tweaks, weakTweaks: weakTweaks, into: rootApp)
         try signBundle(
             at: rootApp,
             isRoot: true,
@@ -397,17 +397,35 @@ enum KSignSigner {
         }
     }
 
-    private static func injectTweaks(_ tweaks: [URL], weakTweaks: Bool, into app: URL) throws {
-        guard !tweaks.isEmpty, let executable = executableURL(for: app) else { return }
+    private static func injectTweaks(_ packages: [SignetTweakPackage], weakTweaks: Bool, into app: URL) throws {
+        guard !packages.isEmpty, let executable = executableURL(for: app) else { return }
         let fm = FileManager.default
+        let executableName = executable.lastPathComponent
         var data = try Data(contentsOf: executable)
-        for tweak in tweaks {
-            let name = tweak.lastPathComponent
-            guard tweak.pathExtension.lowercased() == "dylib", !name.isEmpty, !name.contains("/"), !name.contains("\\") else { continue }
-            let destination = app.appendingPathComponent(name)
-            if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
-            try fm.copyItem(at: tweak, to: destination)
-            data = try RorkSigner.injectDylibLoadCommand(into: data, path: "@executable_path/\(name)", weak: weakTweaks)
+        var injected = Set<String>()
+
+        for package in packages {
+            for resource in package.resources {
+                let name = resource.lastPathComponent
+                guard !name.isEmpty, !name.contains("/"), !name.contains("\\"), name != executableName else { continue }
+                let destination = app.appendingPathComponent(name)
+                let isDirectory = (try? resource.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                if isDirectory {
+                    if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+                    try fm.copyItem(at: resource, to: destination)
+                } else if !fm.fileExists(atPath: destination.path) {
+                    try fm.copyItem(at: resource, to: destination)
+                }
+            }
+            for dylib in package.dylibs {
+                let name = dylib.lastPathComponent
+                guard dylib.pathExtension.lowercased() == "dylib", !name.isEmpty, !name.contains("/"), !name.contains("\\") else { continue }
+                guard injected.insert(name).inserted else { continue }
+                let destination = app.appendingPathComponent(name)
+                if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+                try fm.copyItem(at: dylib, to: destination)
+                data = try RorkSigner.injectDylibLoadCommand(into: data, path: "@executable_path/\(name)", weak: weakTweaks)
+            }
         }
         try writeSigned(data, to: executable)
     }

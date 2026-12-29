@@ -8,6 +8,7 @@ import ZIPFoundation
 struct IPAToolsScreen: View {
     let ipaURL: URL
 
+    @Environment(\.dismiss) private var dismiss
     @State private var workspace: URL?
     @State private var appBundle: URL?
     @State private var entries: [URL] = []
@@ -28,137 +29,204 @@ struct IPAToolsScreen: View {
     @State private var appIcon: UIImage?
 
     var body: some View {
-        List {
-            Section {
-                HStack(spacing: 14) {
-                    if let appIcon {
-                        Image(uiImage: appIcon)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: 54, height: 54)
-                            .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                    .strokeBorder(SignetStyle.line.opacity(0.4), lineWidth: 0.5)
-                            )
-                    } else {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                                .fill(LinearGradient(colors: [SignetStyle.purple, SignetStyle.pink], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                .frame(width: 54, height: 54)
-                            Image(systemName: "shippingbox.and.arrow.backward.fill")
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(.white)
-                        }
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(ipaURL.lastPathComponent).font(.headline).foregroundStyle(SignetStyle.text).lineLimit(2)
-                        Text(fileSizeText(ipaURL)).font(.caption).foregroundStyle(SignetStyle.muted)
-                    }
-                    Spacer(minLength: 8)
-                    if let packedURL {
-                        Image(systemName: "checkmark.seal.fill").foregroundStyle(SignetStyle.green)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
-
-            Section {
-                if appBundle == nil {
-                    Button {
-                        unpack()
-                    } label: {
-                        Label(busy ? "Распаковка…" : "Распаковать IPA", systemImage: "arrow.down.bin")
-                    }
-                    .disabled(busy)
-                } else {
-                    Button {
-                        pack()
-                    } label: {
-                        Label(busy ? "Упаковка…" : "Упаковать в IPA", systemImage: "archivebox.fill")
-                    }
-                    .disabled(busy)
-                    if let packedURL {
-                        HStack(spacing: 10) {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(SignetStyle.green)
-                            Text(packedURL.lastPathComponent).font(.footnote.weight(.semibold)).lineLimit(2)
-                        }
-                        ShareLink(item: packedURL) {
-                            Label("Поделиться IPA", systemImage: "square.and.arrow.up")
-                        }
-                    }
-                }
+        SignetScreen {
+            Button { dismiss() } label: {
                 HStack(spacing: 8) {
-                    if busy { ProgressView() }
-                    Text(status)
-                        .font(.footnote)
-                        .foregroundStyle(isError ? SignetStyle.red : SignetStyle.muted)
+                    SignetGlyph(symbol: "chevron.left", tint: SignetTheme.accent, size: 30)
+                    Text("Библиотека")
+                        .font(.signetBody(13, weight: .semibold))
+                        .foregroundStyle(SignetTheme.muted)
+                    Spacer(minLength: 0)
                 }
-            } header: {
-                Text("Распаковка и упаковка")
-            } footer: {
-                Text("После упаковки файл попадёт в «Unsigned Apps» и его можно выбрать на вкладке «Подпись».")
+                .contentShape(Rectangle())
             }
+            .buttonStyle(SignetPressStyle())
 
+            SignetMasthead(title: "Редактор IPA", subtitle: ipaURL.lastPathComponent, eyebrow: "IPA")
+            headerPanel
+            buildPanel
             if appBundle != nil {
-                Section {
-                    TextField("Bundle ID", text: $bundleID)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.system(.subheadline, design: .monospaced))
-                    TextField("Название приложения", text: $appName)
-                    TextField("Версия", text: $appVersion)
-                    TextField("Минимальная iOS", text: $minOS)
-                } header: {
-                    Text("Info.plist")
-                }
-
-                Section {
-                    Toggle("Удалить плагины приложения (PlugIns)", isOn: $removePlugIns)
-                    Toggle("Удалить приложение часов (Watch)", isOn: $removeWatch)
-                    Toggle("Удалить UISupportedDevices", isOn: $stripSupportedDevices)
-                    Toggle("Удалить URL-схемы", isOn: $stripURLSchemes)
-                    Toggle("Доступ к файлам (Files)", isOn: $enableFileSharing)
-                    Button {
-                        applyChanges()
-                    } label: {
-                        Label(busy ? "Применяю…" : "Применить изменения", systemImage: "checkmark.circle.fill")
-                    }
-                    .disabled(busy)
-                } header: {
-                    Text("Кастомизация")
-                } footer: {
-                    Text("Изменения применяются к распакованному приложению. После этого упакуй IPA заново.")
-                }
-
-                Section {
-                    Button { showAddFiles = true } label: {
-                        Label("Добавить файлы в бандл", systemImage: "plus.circle.fill")
-                    }
-                    .disabled(busy)
-                    if entries.isEmpty {
-                        Text("Содержимое бандла не найдено").foregroundStyle(SignetStyle.muted)
-                    } else {
-                        ForEach(entries, id: \.path) { url in bundleRow(url) }
-                    }
-                } header: {
-                    Text("Файлы приложения")
-                } footer: {
-                    Text("Файлы копируются в корень .app. Свайпом можно удалить лишнее.")
-                }
+                plistPanel
+                customizePanel
+                filesPanel
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.hidden)
-        .background(SignetStyle.background)
-        .tint(SignetStyle.purple)
-        .navigationTitle("IPA редактор")
-        .navigationBarTitleDisplayMode(.inline)
+        .tint(SignetTheme.accent)
         .onAppear(perform: loadIcon)
         .background {
             SignetDocumentPicker(isPresented: $showAddFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { urls in
                 addFiles(urls)
+            }
+        }
+    }
+
+    private var headerPanel: some View {
+        SignetPanel {
+            HStack(spacing: 14) {
+                if let appIcon {
+                    Image(uiImage: appIcon)
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                        .frame(width: 58, height: 58)
+                        .clipped()
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(SignetTheme.lineStrong, lineWidth: 0.8))
+                } else {
+                    SignetGlyph(symbol: "shippingbox.and.arrow.backward", tint: SignetTheme.accent, size: 58)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(ipaURL.lastPathComponent)
+                        .font(.signetBody(14, weight: .semibold))
+                        .foregroundStyle(SignetTheme.text)
+                        .lineLimit(2)
+                    Text(fileSizeText(ipaURL))
+                        .font(.signetMono(10.5, weight: .medium))
+                        .foregroundStyle(SignetTheme.muted)
+                }
+                Spacer(minLength: 8)
+                if packedURL != nil {
+                    SignetTag(text: "Собран", tint: SignetTheme.green)
+                }
+            }
+        }
+    }
+
+    private var buildPanel: some View {
+        SignetPanel {
+            VStack(alignment: .leading, spacing: 12) {
+                SignetPanelTitle(title: "Сборка", trailing: appBundle == nil ? "Распаковка" : "Упаковка")
+                if appBundle == nil {
+                    Button(action: unpack) {
+                        Label(busy ? "Распаковка…" : "Распаковать IPA", systemImage: "arrow.down.bin")
+                    }
+                    .buttonStyle(SignetPrimaryButtonStyle())
+                    .disabled(busy)
+                } else {
+                    Button(action: pack) {
+                        Label(busy ? "Упаковка…" : "Упаковать в IPA", systemImage: "archivebox.fill")
+                    }
+                    .buttonStyle(SignetPrimaryButtonStyle())
+                    .disabled(busy)
+                    if let packedURL {
+                        HStack(spacing: 12) {
+                            SignetGlyph(symbol: "checkmark.seal.fill", tint: SignetTheme.green, size: 34)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(packedURL.lastPathComponent)
+                                    .font(.signetMono(10.5, weight: .semibold))
+                                    .foregroundStyle(SignetTheme.text)
+                                    .lineLimit(2)
+                                Text("Готов к подписи")
+                                    .font(.signetBody(11))
+                                    .foregroundStyle(SignetTheme.muted)
+                            }
+                            Spacer(minLength: 8)
+                            ShareLink(item: packedURL) {
+                                Label("Экспорт", systemImage: "square.and.arrow.up")
+                            }
+                            .buttonStyle(SignetChipButtonStyle())
+                        }
+                    }
+                }
+                HStack(alignment: .top, spacing: 9) {
+                    if busy {
+                        ProgressView().tint(SignetTheme.accent)
+                    } else {
+                        Image(systemName: isError ? "exclamationmark.triangle" : "info.circle")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(isError ? SignetTheme.red : SignetTheme.muted)
+                            .padding(.top, 1)
+                    }
+                    Text(status)
+                        .font(.signetBody(12))
+                        .foregroundStyle(isError ? SignetTheme.red : SignetTheme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("После упаковки файл попадёт в «Unsigned Apps» и его можно выбрать на вкладке «Подпись».")
+                    .font(.signetBody(11))
+                    .foregroundStyle(SignetTheme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var plistPanel: some View {
+        SignetPanel {
+            VStack(alignment: .leading, spacing: 12) {
+                SignetPanelTitle(index: "01", title: "Info.plist")
+                SignetInput(placeholder: "Bundle ID", text: $bundleID, mono: true, icon: "number")
+                SignetInput(placeholder: "Название приложения", text: $appName)
+                SignetInput(placeholder: "Версия", text: $appVersion)
+                SignetInput(placeholder: "Минимальная iOS", text: $minOS, mono: true, icon: "iphone")
+            }
+        }
+    }
+
+    private var customizePanel: some View {
+        SignetPanel {
+            VStack(alignment: .leading, spacing: 10) {
+                SignetPanelTitle(index: "02", title: "Кастомизация", tint: SignetTheme.amber)
+                SignetToggleRow(title: "Удалить плагины приложения (PlugIns)", isOn: $removePlugIns)
+                SignetDivider()
+                SignetToggleRow(title: "Удалить приложение часов (Watch)", isOn: $removeWatch)
+                SignetDivider()
+                SignetToggleRow(title: "Удалить UISupportedDevices", isOn: $stripSupportedDevices)
+                SignetDivider()
+                SignetToggleRow(title: "Удалить URL-схемы", isOn: $stripURLSchemes)
+                SignetDivider()
+                SignetToggleRow(title: "Доступ к файлам (Files)", isOn: $enableFileSharing)
+                Button {
+                    applyChanges()
+                } label: {
+                    Label(busy ? "Применяю…" : "Применить изменения", systemImage: "checkmark.circle.fill")
+                }
+                .buttonStyle(SignetSecondaryButtonStyle())
+                .disabled(busy)
+                .padding(.top, 2)
+                Text("Изменения применяются к распакованному приложению. После этого упакуй IPA заново.")
+                    .font(.signetBody(11))
+                    .foregroundStyle(SignetTheme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var filesPanel: some View {
+        SignetPanel {
+            VStack(alignment: .leading, spacing: 12) {
+                SignetPanelTitle(index: "03", title: "Файлы приложения", trailing: "\(entries.count)", tint: SignetTheme.accent2)
+                Button { showAddFiles = true } label: {
+                    HStack(spacing: 12) {
+                        SignetGlyph(symbol: "plus", tint: SignetTheme.accent2, size: 34, solid: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Добавить файлы в бандл")
+                                .font(.signetBody(13, weight: .semibold))
+                                .foregroundStyle(SignetTheme.text)
+                            Text("Копируются в корень .app")
+                                .font(.signetBody(11))
+                                .foregroundStyle(SignetTheme.muted)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(SignetPressStyle())
+                .disabled(busy)
+                if entries.isEmpty {
+                    Text("Содержимое бандла не найдено")
+                        .font(.signetMono(10.5, weight: .medium))
+                        .foregroundStyle(SignetTheme.faint)
+                } else {
+                    ForEach(entries, id: \.path) { url in
+                        bundleRow(url)
+                        if url.path != entries.last?.path {
+                            SignetDivider()
+                        }
+                    }
+                }
+                Text("Удалить лишнее можно кнопкой корзины в списке файлов.")
+                    .font(.signetBody(11))
+                    .foregroundStyle(SignetTheme.faint)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -168,19 +236,26 @@ struct IPAToolsScreen: View {
         let ext = url.pathExtension.lowercased()
         let icon: String = isDirectory ? "folder.fill" : (ext == "dylib" ? "shippingbox.fill" : (ext == "plist" ? "doc.text.fill" : "doc.fill"))
         return HStack(spacing: 12) {
-            SignetRowIcon(name: icon, tint: isDirectory ? SignetStyle.purple : SignetStyle.pink)
+            SignetGlyph(symbol: icon, tint: isDirectory ? SignetTheme.accent : SignetTheme.accent2, size: 32)
             VStack(alignment: .leading, spacing: 2) {
-                Text(url.lastPathComponent).font(.subheadline.weight(.semibold)).foregroundStyle(SignetStyle.text).lineLimit(1)
+                Text(url.lastPathComponent)
+                    .font(.signetMono(10.5, weight: .semibold))
+                    .foregroundStyle(SignetTheme.text)
+                    .lineLimit(1)
                 Text(isDirectory ? "\(childCount(url)) объектов" : fileSizeText(url))
-                    .font(.caption).foregroundStyle(SignetStyle.muted)
+                    .font(.signetBody(11))
+                    .foregroundStyle(SignetTheme.muted)
             }
             Spacer(minLength: 8)
             Button(role: .destructive) {
                 delete(url)
             } label: {
-                Image(systemName: "trash").foregroundStyle(SignetStyle.red)
+                Image(systemName: "trash")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(SignetTheme.faint)
+                    .frame(width: 30, height: 30)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
         }
     }
 
@@ -336,10 +411,10 @@ struct IPAToolsScreen: View {
     }
 
     private func delete(_ url: URL) {
-        guard let appBundle else { return }
+        guard appBundle != nil else { return }
         do {
             try FileManager.default.removeItem(at: url)
-            entries = Self.sortedEntries(appBundle)
+            entries = Self.sortedEntries(appBundle!)
             status = "Удалено: \(url.lastPathComponent)."
             isError = false
         } catch {

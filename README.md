@@ -8,6 +8,8 @@ Signet is a standalone native iOS IPA signing app. Apple ID sign-in lives in the
 - **Floating glass tab bar** with the red gradient highlight on the active tab, replacing the system tab bar.
 - **Signing history:** the Подпись tab lists the last signed IPAs from SignetFolder with size and date, and lets you install or export any of them without re-signing.
 - **Extension-aware signing:** nested app extensions are signed together with the app using the selected profile, with no extra checks.
+- **New instrument-panel interface:** every screen (Каталог, Подпись, Сертификаты, Файлы, Библиотека, редактор IPA, настройки) rebuilt from scratch with serif display titles, monospaced technical labels, flat hairline panels and a dedicated bottom signing console — the progress ring now lives in the bottom console above the tab deck.
+- **`.deb` tweak injection:** the Подпись tab accepts `.deb` packages alongside `.dylib` files. The package is unpacked on device (ar + tar with `.lzma`, `.gz` or `.xz` data archives), its tweak dylibs are injected into the app, and preference bundles / helper dylibs are copied and signed with it.
 - Version label is now Signet 2.1.
 
 ## Features
@@ -18,7 +20,7 @@ Signet is a standalone native iOS IPA signing app. Apple ID sign-in lives in the
 - Browse user-configured GitHub IPA catalogs.
 - Browse, search, import, rename, move, share, and delete files in the local file manager.
 - Create folders and pack/unpack ZIP archives.
-- Optionally inject one or more `.dylib` tweaks before the final IPA signing pass, including weak-load mode.
+- Optionally inject one or more `.dylib` tweaks or `.deb` packages before the final IPA signing pass, including weak-load mode.
 - Manage signed IPA files in the local library.
 - Start a local HTTPS install flow for the signed IPA.
 
@@ -26,7 +28,7 @@ Signing credentials and private keys are handled on-device. The CI workflow buil
 
 The app uses native iOS 16+ SwiftUI with a dark red design system, a custom five-tab bar (Каталог, Подпись, Сертификаты, Файлы, Библиотека) and card-based screens.
 
-Tweak injection currently accepts standalone `.dylib` files. Debian `.deb` packages are not unpacked by the app yet.
+Tweak injection accepts standalone `.dylib` files and Debian `.deb` packages. `.deb` packages are unpacked on-device (ar container, `data.tar.lzma`, `.gz` or `.xz`): dylibs from `DynamicLibraries` (or every dylib when there is no tweak filter folder) are injected into the app with `@executable_path` load commands, and `.bundle` resources and helper dylibs are copied into the app and signed together with it.
 
 ## Requirements
 
