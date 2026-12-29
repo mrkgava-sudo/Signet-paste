@@ -8,8 +8,8 @@ Signet is a standalone native iOS IPA signing app. Apple ID sign-in lives in the
 - **Floating glass tab bar** with the red gradient highlight on the active tab, replacing the system tab bar.
 - **Signing history:** the Подпись tab lists the last signed IPAs from SignetFolder with size and date, and lets you install or export any of them without re-signing.
 - **Extension-aware signing:** nested app extensions are signed together with the app using the selected profile, with no extra checks.
-- **New instrument-panel interface:** every screen (Каталог, Подпись, Сертификаты, Файлы, Библиотека, редактор IPA, настройки) rebuilt from scratch with serif display titles, monospaced technical labels, flat hairline panels and a dedicated bottom signing console — the progress ring now lives in the bottom console above the tab deck.
 - **`.deb` tweak injection:** the Подпись tab accepts `.deb` packages alongside `.dylib` files. The package is unpacked on device (ar + tar with `.lzma`, `.gz` or `.xz` data archives), its tweak dylibs are injected into the app, and preference bundles / helper dylibs are copied and signed with it.
+- **Signing status moved down:** the progress ring lives in a status card pinned above the tab bar instead of the top hero card.
 - Version label is now Signet 2.1.
 
 ## Features
