@@ -16,11 +16,15 @@ struct SignetApp: App {
 struct AccentPalette: Identifiable, Equatable {
     let id: String
     let name: String
-    let primaryHex: UInt
-    let secondaryHex: UInt
+    let primary: Color
+    let secondary: Color
 
-    var primary: Color { Color(hex: primaryHex) }
-    var secondary: Color { Color(hex: secondaryHex) }
+    init(id: String, name: String, primaryHex: UInt, secondaryHex: UInt) {
+        self.id = id
+        self.name = name
+        self.primary = Color(hex: primaryHex)
+        self.secondary = Color(hex: secondaryHex)
+    }
 
     var gradient: LinearGradient {
         LinearGradient(colors: [primary, secondary], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -80,11 +84,18 @@ enum SignetCardStyle: String, CaseIterable, Identifiable {
 final class SignetAppearance: ObservableObject {
     static let shared = SignetAppearance()
 
-    @Published var accentID: String { didSet { defaults.set(accentID, forKey: Keys.accent) } }
+    @Published var accentID: String {
+        didSet {
+            defaults.set(accentID, forKey: Keys.accent)
+            palette = AccentPalette.palette(id: accentID)
+        }
+    }
     @Published var backgroundStyle: SignetBackgroundStyle { didSet { defaults.set(backgroundStyle.rawValue, forKey: Keys.background) } }
     @Published var cardStyle: SignetCardStyle { didSet { defaults.set(cardStyle.rawValue, forKey: Keys.card) } }
     @Published var glowEnabled: Bool { didSet { defaults.set(glowEnabled, forKey: Keys.glow) } }
     @Published var cornerRadius: Double { didSet { defaults.set(cornerRadius, forKey: Keys.corner) } }
+
+    private(set) var palette: AccentPalette
 
     private let defaults = UserDefaults.standard
 
@@ -98,15 +109,15 @@ final class SignetAppearance: ObservableObject {
 
     private init() {
         let stored = UserDefaults.standard
-        accentID = stored.string(forKey: Keys.accent) ?? AccentPalette.fallback.id
+        let storedAccent = stored.string(forKey: Keys.accent) ?? AccentPalette.fallback.id
+        accentID = storedAccent
+        palette = AccentPalette.palette(id: storedAccent)
         backgroundStyle = SignetBackgroundStyle(rawValue: stored.string(forKey: Keys.background) ?? "") ?? .aurora
         cardStyle = SignetCardStyle(rawValue: stored.string(forKey: Keys.card) ?? "") ?? .glass
         glowEnabled = stored.object(forKey: Keys.glow) as? Bool ?? true
         let radius = stored.object(forKey: Keys.corner) as? Double ?? 24
         cornerRadius = min(max(radius, 12), 32)
     }
-
-    var palette: AccentPalette { AccentPalette.palette(id: accentID) }
 }
 
 // MARK: - Theme
@@ -122,18 +133,25 @@ enum SignetTheme {
     static var red: Color { accent }
     static var crimson: Color { accent2 }
 
+    private static let canvasDark = Color(hex: 0x06070C)
+    private static let canvasMinimal = Color(hex: 0x04050A)
     static var canvas: Color {
-        appearance.backgroundStyle == .minimal ? Color(hex: 0x04050A) : Color(hex: 0x06070C)
+        appearance.backgroundStyle == .minimal ? canvasMinimal : canvasDark
     }
-    static var surface: Color { Color(hex: 0x0F1118) }
-    static var surface2: Color { Color(hex: 0x191C26) }
-    static var text: Color { .white }
-    static var muted: Color { Color(white: 0.64) }
-    static var faint: Color { Color(white: 0.40) }
-    static var green: Color { Color(hex: 0x34D97B) }
-    static var amber: Color { Color(hex: 0xFFB340) }
-    static var warning: Color { Color(hex: 0xFF5A4D) }
-    static var line: Color { Color.white.opacity(0.08) }
+    static let surface = Color(hex: 0x0F1118)
+    static let surface2 = Color(hex: 0x191C26)
+    static let cardGlass = Color(hex: 0x121520)
+    static let cardSolid = Color(hex: 0x0C0E14)
+    static var cardFill: Color {
+        appearance.cardStyle == .glass ? cardGlass : cardSolid
+    }
+    static let text = Color.white
+    static let muted = Color(white: 0.64)
+    static let faint = Color(white: 0.40)
+    static let green = Color(hex: 0x34D97B)
+    static let amber = Color(hex: 0xFFB340)
+    static let warning = Color(hex: 0xFF5A4D)
+    static let line = Color.white.opacity(0.08)
 
     static var corner: CGFloat { CGFloat(appearance.cornerRadius) }
     static var cornerSmall: CGFloat { max(10, CGFloat(appearance.cornerRadius) - 9) }
@@ -162,43 +180,21 @@ struct SignetBackdrop: View {
         ZStack {
             SignetTheme.canvas
             switch SignetTheme.appearance.backgroundStyle {
-            case .aurora, .grid:
-                GeometryReader { proxy in
-                    ZStack {
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [SignetTheme.accent.opacity(0.34), SignetTheme.accent.opacity(0.10), .clear],
-                                    center: .center,
-                                    startRadius: 0,
-                                    endRadius: 190
-                                )
-                            )
-                            .frame(width: 460, height: 460)
-                            .position(x: proxy.size.width * 0.86, y: 10)
-                        Circle()
-                            .fill(
-                                RadialGradient(
-                                    colors: [SignetTheme.accent2.opacity(0.24), .clear],
-                                    center: .center,
-                                    startRadius: 0,
-                                    endRadius: 200
-                                )
-                            )
-                            .frame(width: 420, height: 420)
-                            .position(x: proxy.size.width * 0.06, y: proxy.size.height * 0.54)
-                    }
-                }
-                .allowsHitTesting(false)
-                if SignetTheme.appearance.backgroundStyle == .grid {
-                    SignetDotGrid().opacity(0.6)
-                }
-            case .minimal:
+            case .aurora:
                 LinearGradient(
-                    colors: [Color.white.opacity(0.035), .clear],
+                    colors: [SignetTheme.accent.opacity(0.20), SignetTheme.canvas],
                     startPoint: .top,
-                    endPoint: .init(x: 0.5, y: 0.3)
+                    endPoint: .init(x: 0.5, y: 0.42)
                 )
+            case .grid:
+                LinearGradient(
+                    colors: [SignetTheme.accent.opacity(0.14), SignetTheme.canvas],
+                    startPoint: .top,
+                    endPoint: .init(x: 0.5, y: 0.38)
+                )
+                SignetDotGrid()
+            case .minimal:
+                EmptyView()
             }
         }
         .ignoresSafeArea()
@@ -230,35 +226,8 @@ struct SignetCardBackground: View {
     var tint: Color? = nil
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: SignetTheme.corner, style: .continuous)
-        ZStack {
-            if SignetTheme.appearance.cardStyle == .glass {
-                shape.fill(SignetTheme.surface.opacity(0.86))
-                shape.fill(
-                    LinearGradient(
-                        colors: [Color.white.opacity(0.075), Color.white.opacity(0.015)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-            } else {
-                shape.fill(SignetTheme.surface)
-                shape.fill(
-                    LinearGradient(colors: [Color.white.opacity(0.05), .clear], startPoint: .top, endPoint: .bottom)
-                )
-            }
-        }
-        .overlay {
-            if let tint {
-                shape.fill(
-                    LinearGradient(colors: [tint.opacity(0.22), .clear], startPoint: .topTrailing, endPoint: .center)
-                )
-            } else if SignetTheme.glow {
-                shape.fill(
-                    LinearGradient(colors: [SignetTheme.accent.opacity(0.07), .clear], startPoint: .topLeading, endPoint: .center)
-                )
-            }
-        }
+        RoundedRectangle(cornerRadius: SignetTheme.corner, style: .continuous)
+            .fill(SignetTheme.cardFill)
     }
 }
 
@@ -274,19 +243,8 @@ struct SignetCard<Content: View>: View {
             .background(SignetCardBackground(tint: tint))
             .overlay(
                 RoundedRectangle(cornerRadius: SignetTheme.corner, style: .continuous)
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                tint?.opacity(0.6) ?? Color.white.opacity(0.16),
-                                Color.white.opacity(0.04)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 0.9
-                    )
+                    .strokeBorder(tint?.opacity(0.6) ?? SignetTheme.line, lineWidth: 0.8)
             )
-            .shadow(color: Color.black.opacity(0.28), radius: 7, y: 4)
     }
 }
 
@@ -354,7 +312,6 @@ struct SignetIconTile: View {
                 .foregroundStyle(filled ? Color.white : tint)
         }
         .frame(width: size, height: size)
-        .shadow(color: filled && SignetTheme.glow ? tint.opacity(0.35) : .clear, radius: 8, y: 3)
     }
 }
 
@@ -407,7 +364,6 @@ struct SignetProgressBar: View {
                 Capsule()
                     .fill(LinearGradient(colors: [tint, SignetTheme.accent2], startPoint: .leading, endPoint: .trailing))
                     .frame(width: max(6, proxy.size.width * CGFloat(min(max(value, 0), 1))))
-                    .shadow(color: SignetTheme.glow ? tint.opacity(0.5) : .clear, radius: 6, y: 0)
             }
         }
         .frame(height: 6)
@@ -537,7 +493,6 @@ struct SignetSegmentedControl<Value: Hashable>: View {
                         if active {
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .fill(SignetTheme.accentGradient)
-                                .shadow(color: SignetTheme.glow ? SignetTheme.accent.opacity(0.32) : .clear, radius: 8, y: 3)
                         }
                     }
                     .contentShape(Rectangle())
@@ -679,10 +634,8 @@ struct SignetTabBar: View {
                     .frame(width: selected ? nil : 42, height: 40)
                     .background {
                         if selected {
-                            Capsule()
-                                .fill(SignetTheme.accentGradient)
+                            Capsule().fill(SignetTheme.accentGradient)
                                 .matchedGeometryEffect(id: "dock.selection", in: dock)
-                                .shadow(color: SignetTheme.glow ? SignetTheme.accent.opacity(0.45) : .clear, radius: 10, y: 4)
                         }
                     }
                     .contentShape(Capsule())
@@ -695,10 +648,9 @@ struct SignetTabBar: View {
         .padding(.vertical, 6)
         .background(
             Capsule()
-                .fill(SignetTheme.surface.opacity(0.94))
+                .fill(SignetTheme.surface)
                 .overlay(Capsule().strokeBorder(SignetTheme.line, lineWidth: 0.8))
         )
-        .shadow(color: Color.black.opacity(0.45), radius: 10, y: 5)
         .padding(.horizontal, 16)
         .padding(.top, 4)
         .padding(.bottom, 2)

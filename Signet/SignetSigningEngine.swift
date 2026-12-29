@@ -1739,7 +1739,6 @@ struct CreditsSheet: View {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(SignetTheme.accentGradient)
                     .frame(width: 86, height: 86)
-                    .shadow(color: SignetStyle.purple.opacity(0.5), radius: 18, y: 8)
                 Image(systemName: "signature")
                     .font(.system(size: 36, weight: .semibold))
                     .foregroundStyle(.white)

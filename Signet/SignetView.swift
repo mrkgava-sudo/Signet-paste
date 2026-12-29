@@ -92,7 +92,6 @@ struct SignetPrimaryButtonStyle: ButtonStyle {
                         lineWidth: 0.9
                     )
             )
-            .shadow(color: SignetTheme.glow ? SignetStyle.purple.opacity(configuration.isPressed ? 0.15 : 0.4) : .clear, radius: 9, y: 4)
             .scaleEffect(configuration.isPressed ? 0.975 : 1)
             .opacity(configuration.isPressed ? 0.9 : 1)
             .animation(.easeOut(duration: 0.18), value: configuration.isPressed)
@@ -137,25 +136,7 @@ struct SignetHeroBanner: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            ZStack(alignment: .topTrailing) {
-                RoundedRectangle(cornerRadius: SignetTheme.corner, style: .continuous)
-                    .fill(SignetStyle.surface)
-                RoundedRectangle(cornerRadius: SignetTheme.corner, style: .continuous)
-                    .fill(SignetTheme.accentWash)
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [SignetStyle.purple.opacity(0.42), .clear],
-                            center: .center,
-                            startRadius: 0,
-                            endRadius: 80
-                        )
-                    )
-                    .frame(width: 160, height: 160)
-                    .offset(x: 44, y: -70)
-            }
-        )
+        .background(SignetStyle.surface)
         .clipShape(RoundedRectangle(cornerRadius: SignetTheme.corner, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: SignetTheme.corner, style: .continuous)
@@ -325,7 +306,6 @@ struct SettingsPanel: View {
                     Circle()
                         .fill(palette.gradient)
                         .frame(width: 42, height: 42)
-                        .shadow(color: SignetTheme.glow ? palette.primary.opacity(selected ? 0.55 : 0.2) : .clear, radius: 8, y: 3)
                     if selected {
                         Circle()
                             .strokeBorder(Color.white.opacity(0.9), lineWidth: 2)
